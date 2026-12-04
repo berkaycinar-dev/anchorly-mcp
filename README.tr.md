@@ -1,0 +1,136 @@
+**🌐 Language / Dil:** [English](README.md) | Türkçe
+
+# Anchorly MCP sunucusu
+
+[![CI](https://github.com/berkaycinar-dev/anchorly-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/berkaycinar-dev/anchorly-mcp/actions/workflows/ci.yml)
+![Node.js](https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-stdio-000000)
+![Vitest](https://img.shields.io/badge/Tested%20with-Vitest-6E9F18?logo=vitest&logoColor=white)
+
+Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anchorly) için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude Code'un ya da başka bir MCP istemcisinin bir Anchorly hesabındaki görevleri okumasını, eklemesini ve tamamlamasını; projeleri, günlük rutinleri ve takvimi okumasını sağlar. [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) ile kişisel erişim token'ı üzerinden konuşur ve yerelde stdio üzerinden çalışır.
+
+---
+
+## Araçlar
+
+| Araç            | Ne yapar                                                                                              | API çağrısı                                       | Kapsam                        |
+| --------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| `list_tasks`    | Tarih aralığı, durum (`open`, `completed`, `all`) ve projeye göre süzülmüş görevler                   | `GET /tasks`                                      | `tasks:read`                  |
+| `get_today`     | Bugün sayfası: günün görevleri, önceki günlerden açık kalanlar, bugünkü işaretleriyle rutinler        | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
+| `get_calendar`  | En fazla 62 gün için tarihli görevler, güne göre gruplu (Anchorly takvimi görev tarihlerinden oluşur) | `GET /tasks`                                      | `tasks:read`                  |
+| `create_task`   | Başlık, tarih, saat, kategori, proje, açıklama, önem ve adımlarla görev ekler                         | `POST /tasks`                                     | `tasks:write`                 |
+| `update_task`   | Görevin bazı alanlarını değiştirir; `null` tarihi, saati ya da projeyi temizler                       | `PATCH /tasks/{id}`                               | `tasks:write`                 |
+| `complete_task` | Görevi tamamlandı olarak işaretler ya da yeniden açar                                                 | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
+| `list_projects` | Projeler ve ID'leri                                                                                   | `GET /projects`                                   | `projects:read`               |
+| `list_routines` | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                       | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
+
+Token'da `projects:read` varsa görev sonuçlarına proje adları eklenir; yoksa görev araçları yine çalışır. Her girdi, istek gönderilmeden önce Zod ile doğrulanır.
+
+**Silme aracı yoktur.** Silme uygulamada kalır; böylece model yanlışlıkla veri silemez.
+
+---
+
+## Gereksinimler
+
+- Node.js 22 ya da üstü
+- Bir Anchorly hesabı ve hesabın kullandığı Anchorly API adresi
+
+---
+
+## 1. Token oluşturma
+
+1. Anchorly'de oturum açılır ve **Ayarlar > Erişim token'ları** açılır.
+2. Bir ad (örneğin `Claude Code`) yazılır, gereken kapsamlar bırakılır ve bir süre seçilir.
+3. **Token oluştur** seçilir ve token kopyalanır. Token `anc_` ile başlar ve yalnızca bir kez gösterilir; Anchorly yalnızca özetini saklar.
+
+Token aynı sayfadan istendiği an iptal edilebilir. Token hesabı, parolayı, oturumları ya da ayarları değiştiremez ve başka token oluşturamaz.
+
+## 2. Kurulum
+
+```bash
+git clone https://github.com/berkaycinar-dev/anchorly-mcp.git
+cd anchorly-mcp
+npm install --omit=dev
+```
+
+Ya da klonlamadan, doğrudan GitHub'dan çalıştırılabilir (paket npm'de yayımlanmadı):
+
+```bash
+npx -y github:berkaycinar-dev/anchorly-mcp
+```
+
+## 3. Claude Code'a ekleme
+
+```bash
+claude mcp add anchorly \
+  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
+  -e ANCHORLY_TOKEN=anc_your_token \
+  -- node /path/to/anchorly-mcp/src/index.js
+```
+
+Klon yerine `npx` ile:
+
+```bash
+claude mcp add anchorly \
+  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
+  -e ANCHORLY_TOKEN=anc_your_token \
+  -- npx -y github:berkaycinar-dev/anchorly-mcp
+```
+
+Windows'ta `npx`, `cmd` üzerinden başlatılır: `-- cmd /c npx -y github:berkaycinar-dev/anchorly-mcp`.
+
+Yalnızca bu proje yerine her projede kullanmak için `--scope user` eklenir. Bağlantı `claude mcp list` ile ya da Claude Code içinde `/mcp` ile kontrol edilir. Ardından örneğin şöyle sorulabilir: "Anchorly'de bugün neler var?" ya da "Yarın 9:15'e dişçiyi arama görevi ekle".
+
+Token, Claude Code'un MCP yapılandırmasında saklanır. Bu dosya parola gibi korunmalı; token sızarsa Anchorly'den iptal edilmelidir.
+
+---
+
+## Yapılandırma
+
+| Değişken              | Zorunlu | Açıklama                                                                                      |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------- |
+| `ANCHORLY_API_URL`    | Evet    | Anchorly API'nin temel adresi, örneğin `https://your-anchorly-api.example.com`                |
+| `ANCHORLY_TOKEN`      | Evet    | `anc_` ile başlayan kişisel erişim token'ı                                                    |
+| `ANCHORLY_TIMEOUT_MS` | Hayır   | Tek bir API yanıtı için bekleme süresi, 1000 ile 300000 arası. Varsayılan `90000` (90 saniye) |
+
+Bkz. `.env.example`. Sunucu yalnızca ortam değişkenlerini okur; `.env` dosyası yüklemez.
+
+---
+
+## Davranış
+
+- **Yavaş ilk istek:** ücretsiz barındırma planındaki bir API uykuya geçebilir ve ilk isteğe yanıt vermesi bir dakikayı bulabilir. Sunucu 90 saniyeye kadar bekler; zaman aşımı, ağ hatası ya da `502`, `503`, `504` yanıtından sonra bir kez daha dener. İsteği tekrarlamak güvenlidir: yeni görevler burada üretilen bir ID taşır, bu yüzden tekrarlanan oluşturma aynı görevi döndürür; güncellemeler de mutlak değer yazar.
+- **Bugün:** araca `date` verilmezse sunucunun çalıştığı makinenin yerel tarihi.
+- **Uygulamayla aynı kurallar:** yeni görevler oluşturulma zamanına göre sıralanır, `get_today` Bugün sayfasının gösterdiğini gösterir, görev tamamlanınca tamamlanma tarihi olarak görevin tarihi (tarihsiz görevlerde bugün) yazılır. Yazma istekleri `X-Client-Time` gönderir; böylece API'nin son yazan kazanır kuralı bunları uygulamadaki düzenlemelerle karşılaştırır.
+- **Anlaşılır hatalar:** geçersiz ya da iptal edilmiş token, eksik kapsam, bulunamayan görev, istek sınırı ya da ulaşılamayan API için ne yapılacağını söyleyen kısa bir mesaj döner. Token hiçbir mesajda görünmez; stdout yalnızca MCP protokolünü taşır, durum satırları stderr'e yazılır.
+- **Tekrarlanan görevler:** `create_task` tek seferlik görev oluşturur. Tekrarlanan görevler uygulamada kurulur.
+
+---
+
+## Geliştirme
+
+```bash
+npm install
+npm test          # Vitest; her araç sahte bir fetch ile kontrol edilir
+npm run lint
+npm run format:check
+```
+
+Testler gerçek bir MCP istemcisini sunucuya bellekte bağlar ve her aracın gönderdiği HTTP isteklerini kontrol eder.
+
+```text
+src/
+├── index.js      giriş noktası: ortamı okur, stdio taşımasını başlatır
+├── server.js     MCP sunucusunu oluşturur
+├── tools.js      araç tanımları ve girdi şemaları
+├── apiClient.js  HTTP istemcisi: token, zaman aşımı, tek yeniden deneme, okunur hatalar
+├── tasks.js      süzme, sıralama ve Bugün kuralı
+└── config.js     ortam değişkenleri
+test/             testler ve yardımcılar
+```
+
+---
+
+## Lisans
+
+[MIT](LICENSE)
