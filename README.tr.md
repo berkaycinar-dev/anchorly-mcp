@@ -33,65 +33,84 @@ Token'da `projects:read` varsa görev sonuçlarına proje adları eklenir; yoksa
 ## Gereksinimler
 
 - Node.js 22 ya da üstü
-- Bir Anchorly hesabı ve hesabın kullandığı Anchorly API adresi
+- Bir Anchorly hesabı
 
 ---
 
-## 1. Token oluşturma
+## Hızlı kurulum: Claude'a bağla
 
 1. Anchorly'de oturum açılır ve **Ayarlar > Erişim token'ları** açılır.
-2. Bir ad (örneğin `Claude Code`) yazılır, gereken kapsamlar bırakılır ve bir süre seçilir.
-3. **Token oluştur** seçilir ve token kopyalanır. Token `anc_` ile başlar ve yalnızca bir kez gösterilir; Anchorly yalnızca özetini saklar.
+2. **Claude'a bağla** seçilir. Anchorly, bu araçların kullandığı kapsamlarla `Claude` adlı bir token oluşturur ve token'ın gömülü olduğu hazır komutu gösterir:
+
+   ```bash
+   claude mcp add anchorly -s user -e ANCHORLY_TOKEN=anc_your_token -- npx -y github:berkaycinar-dev/anchorly-mcp
+   ```
+
+3. Komut terminale yapıştırılır. **Claude Desktop** sekmesi aynı kurulumu `claude_desktop_config.json` için bir `mcpServers` bloğu olarak gösterir.
+
+Komut yalnızca bir kez gösterilir ve token'ı içerir; gizli tutulmalıdır. `Claude` adlı bir token zaten varsa düğme yeniden oluşturmayı önerir ve eskisini iptal eder.
+
+## Elle kurulum
+
+### 1. Token oluşturma
+
+1. **Ayarlar > Erişim token'ları** bölümünde bir ad (örneğin `Claude Code`) yazılır, gereken kapsamlar bırakılır ve bir süre seçilir.
+2. **Token oluştur** seçilir ve token kopyalanır. Token `anc_` ile başlar ve yalnızca bir kez gösterilir; Anchorly yalnızca özetini saklar.
 
 Token aynı sayfadan istendiği an iptal edilebilir. Token hesabı, parolayı, oturumları ya da ayarları değiştiremez ve başka token oluşturamaz.
 
-## 2. Kurulum
+### 2. Sunucuyu Claude Code'a ekleme
+
+`npx` ile doğrudan GitHub'dan (paket npm'de yayımlanmadı; derleme adımı yoktur):
+
+```bash
+claude mcp add anchorly -s user \
+  -e ANCHORLY_TOKEN=anc_your_token \
+  -- npx -y github:berkaycinar-dev/anchorly-mcp
+```
+
+Ya da bir klondan:
 
 ```bash
 git clone https://github.com/berkaycinar-dev/anchorly-mcp.git
 cd anchorly-mcp
 npm install --omit=dev
-```
-
-Ya da klonlamadan, doğrudan GitHub'dan çalıştırılabilir (paket npm'de yayımlanmadı):
-
-```bash
-npx -y github:berkaycinar-dev/anchorly-mcp
-```
-
-## 3. Claude Code'a ekleme
-
-```bash
-claude mcp add anchorly \
-  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
+claude mcp add anchorly -s user \
   -e ANCHORLY_TOKEN=anc_your_token \
   -- node /path/to/anchorly-mcp/src/index.js
 ```
 
-Klon yerine `npx` ile:
-
-```bash
-claude mcp add anchorly \
-  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
-  -e ANCHORLY_TOKEN=anc_your_token \
-  -- npx -y github:berkaycinar-dev/anchorly-mcp
-```
-
 Windows'ta `npx`, `cmd` üzerinden başlatılır: `-- cmd /c npx -y github:berkaycinar-dev/anchorly-mcp`.
 
-Yalnızca bu proje yerine her projede kullanmak için `--scope user` eklenir. Bağlantı `claude mcp list` ile ya da Claude Code içinde `/mcp` ile kontrol edilir. Ardından örneğin şöyle sorulabilir: "Anchorly'de bugün neler var?" ya da "Yarın 9:15'e dişçiyi arama görevi ekle".
+`-s user` sunucuyu her projede kullanılabilir yapar; yalnızca bu projeye eklemek için çıkarılır. Bağlantı `claude mcp list` ile ya da Claude Code içinde `/mcp` ile kontrol edilir. Ardından örneğin şöyle sorulabilir: "Anchorly'de bugün neler var?" ya da "Yarın 9:15'e dişçiyi arama görevi ekle".
 
-Token, Claude Code'un MCP yapılandırmasında saklanır. Bu dosya parola gibi korunmalı; token sızarsa Anchorly'den iptal edilmelidir.
+### Claude Desktop
+
+Şu blok `claude_desktop_config.json` dosyasına (Ayarlar > Geliştirici > Yapılandırmayı düzenle) eklenir ve uygulama yeniden başlatılır:
+
+```json
+{
+  "mcpServers": {
+    "anchorly": {
+      "command": "npx",
+      "args": ["-y", "github:berkaycinar-dev/anchorly-mcp"],
+      "env": { "ANCHORLY_TOKEN": "anc_your_token" }
+    }
+  }
+}
+```
+
+Token, istemcinin MCP yapılandırmasında saklanır. Bu dosya parola gibi korunmalı; token sızarsa Anchorly'den iptal edilmelidir.
 
 ---
 
 ## Yapılandırma
 
-| Değişken              | Zorunlu | Açıklama                                                                                      |
-| --------------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `ANCHORLY_API_URL`    | Evet    | Anchorly API'nin temel adresi, örneğin `https://your-anchorly-api.example.com`                |
-| `ANCHORLY_TOKEN`      | Evet    | `anc_` ile başlayan kişisel erişim token'ı                                                    |
-| `ANCHORLY_TIMEOUT_MS` | Hayır   | Tek bir API yanıtı için bekleme süresi, 1000 ile 300000 arası. Varsayılan `90000` (90 saniye) |
+| Değişken              | Zorunlu | Açıklama                                                                                                                                |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANCHORLY_TOKEN`      | Evet    | `anc_` ile başlayan kişisel erişim token'ı                                                                                              |
+| `ANCHORLY_API_URL`    | Hayır   | Yalnızca kendi Anchorly API sunucusu kurulduysa, örneğin `https://your-anchorly-api.example.com`. Varsayılan: Anchorly'nin canlı API'si |
+| `ANCHORLY_TIMEOUT_MS` | Hayır   | Tek bir API yanıtı için bekleme süresi, 1000 ile 300000 arası. Varsayılan `90000` (90 saniye)                                           |
 
 Bkz. `.env.example`. Sunucu yalnızca ortam değişkenlerini okur; `.env` dosyası yüklemez.
 

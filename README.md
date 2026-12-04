@@ -33,65 +33,84 @@ There is **no delete tool**. Deleting stays in the app, so a model cannot remove
 ## Requirements
 
 - Node.js 22 or newer
-- An Anchorly account and the address of the Anchorly API it uses
+- An Anchorly account
 
 ---
 
-## 1. Create a token
+## Quick setup: Connect to Claude
 
 1. Sign in to Anchorly and open **Settings > Access tokens**.
-2. Enter a name (for example `Claude Code`), keep the scopes you need and choose a lifetime.
-3. Select **Create token** and copy the token. It starts with `anc_` and is shown only once; Anchorly keeps only its hash.
+2. Select **Connect to Claude**. Anchorly creates a token named `Claude` with the scopes these tools use and shows a ready command with the token in it:
+
+   ```bash
+   claude mcp add anchorly -s user -e ANCHORLY_TOKEN=anc_your_token -- npx -y github:berkaycinar-dev/anchorly-mcp
+   ```
+
+3. Paste the command into a terminal. The **Claude Desktop** tab shows the same setup as an `mcpServers` block for `claude_desktop_config.json`.
+
+The command is shown only once, and it contains the token: keep it private. If a `Claude` token already exists, the button offers to create it again and revokes the old one.
+
+## Manual setup
+
+### 1. Create a token
+
+1. In **Settings > Access tokens**, enter a name (for example `Claude Code`), keep the scopes you need and choose a lifetime.
+2. Select **Create token** and copy the token. It starts with `anc_` and is shown only once; Anchorly keeps only its hash.
 
 A token can be revoked on the same page at any time. It cannot change the account, password, sessions or settings, and it cannot create other tokens.
 
-## 2. Install
+### 2. Add the server to Claude Code
+
+Straight from GitHub with `npx` (the package is not published to npm; there is no build step):
+
+```bash
+claude mcp add anchorly -s user \
+  -e ANCHORLY_TOKEN=anc_your_token \
+  -- npx -y github:berkaycinar-dev/anchorly-mcp
+```
+
+Or from a clone:
 
 ```bash
 git clone https://github.com/berkaycinar-dev/anchorly-mcp.git
 cd anchorly-mcp
 npm install --omit=dev
-```
-
-Or run it without cloning, straight from GitHub (the package is not published to npm):
-
-```bash
-npx -y github:berkaycinar-dev/anchorly-mcp
-```
-
-## 3. Add it to Claude Code
-
-```bash
-claude mcp add anchorly \
-  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
+claude mcp add anchorly -s user \
   -e ANCHORLY_TOKEN=anc_your_token \
   -- node /path/to/anchorly-mcp/src/index.js
 ```
 
-With `npx` instead of a clone:
-
-```bash
-claude mcp add anchorly \
-  -e ANCHORLY_API_URL=https://your-anchorly-api.example.com \
-  -e ANCHORLY_TOKEN=anc_your_token \
-  -- npx -y github:berkaycinar-dev/anchorly-mcp
-```
-
 On Windows, start `npx` through `cmd`: `-- cmd /c npx -y github:berkaycinar-dev/anchorly-mcp`.
 
-Add `--scope user` to use it in every project, not only the current one. Check the connection with `claude mcp list`, or `/mcp` inside Claude Code. Then ask, for example: "What is on my Anchorly list today?" or "Add a task to call the dentist tomorrow at 9:15".
+`-s user` makes the server available in every project; leave it out to add it only to the current one. Check the connection with `claude mcp list`, or `/mcp` inside Claude Code. Then ask, for example: "What is on my Anchorly list today?" or "Add a task to call the dentist tomorrow at 9:15".
 
-The token is stored in Claude Code's MCP configuration. Treat that file like a password, and revoke the token in Anchorly if it leaks.
+### Claude Desktop
+
+Add this to `claude_desktop_config.json` (Settings > Developer > Edit Config) and restart the app:
+
+```json
+{
+  "mcpServers": {
+    "anchorly": {
+      "command": "npx",
+      "args": ["-y", "github:berkaycinar-dev/anchorly-mcp"],
+      "env": { "ANCHORLY_TOKEN": "anc_your_token" }
+    }
+  }
+}
+```
+
+The token is stored in the client's MCP configuration. Treat that file like a password, and revoke the token in Anchorly if it leaks.
 
 ---
 
 ## Configuration
 
-| Variable              | Required | Description                                                                           |
-| --------------------- | -------- | ------------------------------------------------------------------------------------- |
-| `ANCHORLY_API_URL`    | Yes      | Base address of the Anchorly API, for example `https://your-anchorly-api.example.com` |
-| `ANCHORLY_TOKEN`      | Yes      | Personal access token that starts with `anc_`                                         |
-| `ANCHORLY_TIMEOUT_MS` | No       | Time to wait for one API answer, 1000 to 300000. Default `90000` (90 seconds)         |
+| Variable              | Required | Description                                                                                                            |
+| --------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `ANCHORLY_TOKEN`      | Yes      | Personal access token that starts with `anc_`                                                                          |
+| `ANCHORLY_API_URL`    | No       | Only for a self-hosted Anchorly API, for example `https://your-anchorly-api.example.com`. Default: Anchorly's live API |
+| `ANCHORLY_TIMEOUT_MS` | No       | Time to wait for one API answer, 1000 to 300000. Default `90000` (90 seconds)                                          |
 
 See `.env.example`. The server reads only the environment; it does not load a `.env` file.
 
