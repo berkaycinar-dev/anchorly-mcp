@@ -1,0 +1,481 @@
+import { describe, expect, it } from "vitest";
+import {
+  API_URL,
+  TOKEN,
+  connect,
+  createFetch,
+  jsonResponse,
+  sentRequests,
+  task,
+} from "./helpers.js";
+
+const PROJECT_ID = "678e4529-fa35-432c-8baa-6a1298ba43f1";
+const ROUTINE_ID = "88444dfd-8be1-4578-956f-037a0b71e8b7";
+const UUID = /^[0-9a-f-]{36}$/;
+
+const TASKS = [
+  task({
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "Today",
+    date: "2026-12-04",
+    dueTime: "14:00",
+  }),
+  task({ id: "00000000-0000-4000-8000-000000000002", title: "Undated" }),
+  task({
+    id: "00000000-0000-4000-8000-000000000003",
+    title: "Late",
+    date: "2026-12-01",
+  }),
+  task({
+    id: "00000000-0000-4000-8000-000000000004",
+    title: "Done yesterday",
+    date: "2026-12-03",
+    completed: true,
+    completedAt: "2026-12-03",
+  }),
+  task({
+    id: "00000000-0000-4000-8000-000000000005",
+    title: "In project",
+    projectId: PROJECT_ID,
+    date: "2026-12-10",
+  }),
+  task({
+    id: "00000000-0000-4000-8000-000000000006",
+    title: "Undated in project",
+    projectId: PROJECT_ID,
+  }),
+];
+
+const PROJECTS = [{ id: PROJECT_ID, name: "Portfolio", color: "work" }];
+
+function readRoutes(overrides = {}) {
+  return {
+    "GET /tasks": TASKS,
+    "GET /projects": PROJECTS,
+    "GET /routines": [{ id: ROUTINE_ID, title: "Read 20 pages" }],
+    "GET /routines/checks": [
+      { routineId: ROUTINE_ID, date: "2026-12-03", checked: true },
+      { routineId: ROUTINE_ID, date: "2026-12-04", checked: true },
+    ],
+    ...overrides,
+  };
+}
+
+describe("tools", () => {
+  it("lists the tools, none of which deletes", async () => {
+    const { client } = await connect(createFetch({}));
+    const { tools } = await client.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "complete_task",
+      "create_task",
+      "get_calendar",
+      "get_today",
+      "list_projects",
+      "list_routines",
+      "list_tasks",
+      "update_task",
+    ]);
+    expect(
+      tools.find((tool) => tool.name === "list_tasks").annotations,
+    ).toMatchObject({ readOnlyHint: true });
+  });
+
+  it("sends the token, the user agent and no client time on reads", async () => {
+    const fetch = createFetch(readRoutes());
+    const { call } = await connect(fetch);
+
+    await call("list_projects");
+
+    const [request] = sentRequests(fetch);
+
+    expect(fetch.mock.calls[0][0]).toBe(`${API_URL}/projects`);
+    expect(request.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(request.headers["User-Agent"]).toMatch(/^anchorly-mcp\//);
+    expect(request.headers["X-Client-Time"]).toBeUndefined();
+  });
+
+  describe("list_tasks", () => {
+    it("returns open tasks by default, sorted by date and time, with project names", async () => {
+      const fetch = createFetch(readRoutes());
+      const { call } = await connect(fetch);
+
+      const { data } = await call("list_tasks");
+
+      expect(
+        sentRequests(fetch)
+          .map((r) => `${r.method} ${r.path}`)
+          .sort(),
+      ).toEqual(["GET /projects", "GET /tasks"]);
+      expect(data.tasks.map((t) => t.title)).toEqual([
+        "Late",
+        "Today",
+        "In project",
+        "Undated",
+        "Undated in project",
+      ]);
+      expect(data.tasks[2].projectName).toBe("Portfolio");
+      expect(data.tasks[1]).toMatchObject({
+        date: "2026-12-04",
+        dueTime: "14:00",
+      });
+      expect(data.tasks[0]).not.toHaveProperty("attachments");
+    });
+
+    it("filters by date range, status and project", async () => {
+      const { call } = await connect(createFetch(readRoutes()));
+
+      const range = await call("list_tasks", {
+        from: "2026-12-02",
+        to: "2026-12-10",
+        status: "all",
+      });
+      const done = await call("list_tasks", { status: "completed" });
+      const project = await call("list_tasks", { projectId: PROJECT_ID });
+
+      expect(range.data.tasks.map((t) => t.title)).toEqual([
+        "Done yesterday",
+        "Today",
+        "In project",
+      ]);
+      expect(done.data.tasks.map((t) => t.title)).toEqual(["Done yesterday"]);
+      expect(project.data.tasks.map((t) => t.title)).toEqual([
+        "In project",
+        "Undated in project",
+      ]);
+    });
+
+    it("rejects invalid input before calling the API", async () => {
+      const fetch = createFetch(readRoutes());
+      const { call } = await connect(fetch);
+
+      const badDate = await call("list_tasks", { from: "04.12.2026" });
+      const reversed = await call("list_tasks", {
+        from: "2026-12-05",
+        to: "2026-12-01",
+      });
+
+      expect(badDate.isError).toBe(true);
+      expect(reversed.isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("still works when the token cannot read projects", async () => {
+      const { call } = await connect(
+        createFetch(
+          readRoutes({
+            "GET /projects": () =>
+              jsonResponse(403, {
+                error: {
+                  code: "INSUFFICIENT_SCOPE",
+                  message:
+                    "This personal access token does not have the projects:read scope",
+                },
+              }),
+          }),
+        ),
+      );
+
+      const { data, isError } = await call("list_tasks");
+
+      expect(isError).toBeFalsy();
+      expect(data.count).toBe(5);
+      expect(data.tasks[2]).not.toHaveProperty("projectName");
+    });
+  });
+
+  describe("get_today", () => {
+    it("returns today's tasks, overdue tasks and routines with today's checks", async () => {
+      const fetch = createFetch(readRoutes());
+      const { call } = await connect(fetch);
+
+      const { data } = await call("get_today");
+
+      expect(data.date).toBe("2026-12-04");
+      expect(data.tasks.map((t) => t.title)).toEqual(["Today", "Undated"]);
+      expect(data.overdue.map((t) => t.title)).toEqual(["Late"]);
+      expect(data.routines).toEqual([
+        { id: ROUTINE_ID, title: "Read 20 pages", checked: true },
+      ]);
+      expect(
+        sentRequests(fetch)
+          .map((r) => r.path)
+          .sort(),
+      ).toEqual(["/projects", "/routines", "/routines/checks", "/tasks"]);
+    });
+
+    it("explains instead of failing when routines are out of scope", async () => {
+      const forbidden = () =>
+        jsonResponse(403, {
+          error: {
+            code: "INSUFFICIENT_SCOPE",
+            message:
+              "This personal access token does not have the routines:read scope",
+          },
+        });
+      const { call } = await connect(
+        createFetch(
+          readRoutes({
+            "GET /routines": forbidden,
+            "GET /routines/checks": forbidden,
+          }),
+        ),
+      );
+
+      const { data } = await call("get_today", { date: "2026-12-03" });
+
+      expect(data.tasks.map((t) => t.title)).toEqual([
+        "Done yesterday",
+        "Undated",
+      ]);
+      expect(data.routines.unavailable).toContain("routines:read");
+    });
+  });
+
+  it("get_calendar groups dated tasks by day and limits the range", async () => {
+    const fetch = createFetch(readRoutes());
+    const { call } = await connect(fetch);
+
+    const { data } = await call("get_calendar", {
+      from: "2026-12-01",
+      to: "2026-12-31",
+    });
+    const tooLong = await call("get_calendar", {
+      from: "2026-01-01",
+      to: "2026-12-31",
+    });
+
+    expect(
+      data.days.map((day) => [day.date, day.tasks.map((t) => t.title)]),
+    ).toEqual([
+      ["2026-12-01", ["Late"]],
+      ["2026-12-03", ["Done yesterday"]],
+      ["2026-12-04", ["Today"]],
+      ["2026-12-10", ["In project"]],
+    ]);
+    expect(tooLong.isError).toBe(true);
+  });
+
+  describe("create_task", () => {
+    it("posts a task with a client id, the app's ordering and the given fields", async () => {
+      const fetch = createFetch({
+        "POST /tasks": ({ body }) => jsonResponse(201, task(body)),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("create_task", {
+        title: "Call the dentist",
+        date: "2026-12-05",
+        dueTime: "09:15",
+        projectId: PROJECT_ID,
+        important: true,
+        steps: ["Find the number", "Call"],
+      });
+
+      const [request] = sentRequests(fetch);
+
+      expect(request.method).toBe("POST");
+      expect(request.path).toBe("/tasks");
+      expect(request.headers["Content-Type"]).toBe("application/json");
+      expect(request.headers["X-Client-Time"]).toBe(
+        new Date(2026, 11, 4, 9, 30).toISOString(),
+      );
+      expect(request.body).toEqual({
+        id: expect.stringMatching(UUID),
+        title: "Call the dentist",
+        order: new Date(2026, 11, 4, 9, 30).getTime(),
+        date: "2026-12-05",
+        dueTime: "09:15",
+        projectId: PROJECT_ID,
+        important: true,
+        steps: [
+          {
+            id: expect.stringMatching(UUID),
+            text: "Find the number",
+            done: false,
+          },
+          { id: expect.stringMatching(UUID), text: "Call", done: false },
+        ],
+      });
+      expect(data.created).toMatchObject({
+        title: "Call the dentist",
+        date: "2026-12-05",
+      });
+    });
+
+    it("sends only the title and ordering when nothing else is given", async () => {
+      const fetch = createFetch({
+        "POST /tasks": ({ body }) => jsonResponse(201, task(body)),
+      });
+      const { call } = await connect(fetch);
+
+      await call("create_task", { title: "  Buy milk " });
+
+      expect(Object.keys(sentRequests(fetch)[0].body).sort()).toEqual([
+        "id",
+        "order",
+        "title",
+      ]);
+      expect(sentRequests(fetch)[0].body.title).toBe("Buy milk");
+    });
+
+    it("reports a missing write scope clearly", async () => {
+      const { call } = await connect(
+        createFetch({
+          "POST /tasks": () =>
+            jsonResponse(403, {
+              error: {
+                code: "INSUFFICIENT_SCOPE",
+                message:
+                  "This personal access token does not have the tasks:write scope",
+              },
+            }),
+        }),
+      );
+
+      const result = await call("create_task", { title: "Nope" });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("tasks:write");
+      expect(result.text).toContain("Settings > Access tokens");
+    });
+  });
+
+  describe("update_task", () => {
+    it("patches only the given fields and turns null into a cleared value", async () => {
+      const id = TASKS[0].id;
+      const fetch = createFetch({
+        [`PATCH /tasks/${id}`]: ({ body }) =>
+          jsonResponse(200, task({ ...TASKS[0], ...body })),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("update_task", {
+        id,
+        title: "Today, renamed",
+        date: null,
+        dueTime: null,
+        projectId: null,
+      });
+
+      expect(sentRequests(fetch)[0]).toMatchObject({
+        method: "PATCH",
+        path: `/tasks/${id}`,
+        body: {
+          title: "Today, renamed",
+          date: "",
+          dueTime: "",
+          projectId: null,
+        },
+      });
+      expect(data.updated).toMatchObject({
+        title: "Today, renamed",
+        date: null,
+      });
+    });
+
+    it("refuses an update without fields", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      const result = await call("update_task", { id: TASKS[0].id });
+
+      expect(result.isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("passes on a not found answer", async () => {
+      const id = "00000000-0000-4000-8000-000000000099";
+      const { call } = await connect(
+        createFetch({
+          [`PATCH /tasks/${id}`]: () =>
+            jsonResponse(404, {
+              error: { code: "NOT_FOUND", message: "Task not found" },
+            }),
+        }),
+      );
+
+      const result = await call("update_task", { id, title: "x" });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toBe("Task not found");
+    });
+  });
+
+  describe("complete_task", () => {
+    function completeRoutes(fetchLog) {
+      return {
+        "GET /tasks": TASKS,
+        ...Object.fromEntries(
+          TASKS.map((item) => [
+            `PATCH /tasks/${item.id}`,
+            ({ body }) => {
+              fetchLog.push(body);
+              return jsonResponse(200, task({ ...item, ...body }));
+            },
+          ]),
+        ),
+      };
+    }
+
+    it("uses the task's date as the completion date, like the app", async () => {
+      const patches = [];
+      const { call } = await connect(createFetch(completeRoutes(patches)));
+
+      await call("complete_task", { id: TASKS[2].id });
+
+      expect(patches).toEqual([{ completed: true, completedAt: "2026-12-01" }]);
+    });
+
+    it("uses today for undated tasks and can open a task again", async () => {
+      const patches = [];
+      const { call } = await connect(createFetch(completeRoutes(patches)));
+
+      await call("complete_task", { id: TASKS[1].id });
+      await call("complete_task", { id: TASKS[3].id, completed: false });
+
+      expect(patches).toEqual([
+        { completed: true, completedAt: "2026-12-04" },
+        { completed: false, completedAt: null },
+      ]);
+    });
+
+    it("says so when the task does not exist", async () => {
+      const fetch = createFetch({ "GET /tasks": TASKS });
+      const { call } = await connect(fetch);
+
+      const result = await call("complete_task", {
+        id: "00000000-0000-4000-8000-000000000099",
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("No task with id");
+      expect(sentRequests(fetch).map((r) => r.method)).toEqual(["GET"]);
+    });
+  });
+
+  it("list_projects returns ids and names", async () => {
+    const { call } = await connect(createFetch(readRoutes()));
+
+    expect((await call("list_projects")).data).toEqual({
+      projects: [{ id: PROJECT_ID, name: "Portfolio" }],
+    });
+  });
+
+  it("list_routines shows the check marks for the chosen day", async () => {
+    const fetch = createFetch(
+      readRoutes({
+        "GET /routines/checks": [
+          { routineId: ROUTINE_ID, date: "2026-12-03", checked: true },
+        ],
+      }),
+    );
+    const { call } = await connect(fetch);
+
+    const today = await call("list_routines");
+    const yesterday = await call("list_routines", { date: "2026-12-03" });
+
+    expect(today.data.routines[0].checked).toBe(false);
+    expect(yesterday.data.routines[0].checked).toBe(true);
+  });
+});
