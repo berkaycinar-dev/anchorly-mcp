@@ -2,6 +2,10 @@ import { z } from "zod";
 
 export const TOKEN_PREFIX = "anc_";
 
+// Anchorly's live API (the address the web app's /api proxy forwards to).
+// Set ANCHORLY_API_URL to use a self-hosted API instead.
+export const DEFAULT_API_URL = "https://anchorly-api-sssx.onrender.com";
+
 const environmentSchema = z.object({
   ANCHORLY_API_URL: z
     .url({
@@ -24,7 +28,10 @@ const environmentSchema = z.object({
 });
 
 export function loadConfig(environment = process.env) {
-  const result = environmentSchema.safeParse(environment);
+  const result = environmentSchema.safeParse({
+    ...environment,
+    ANCHORLY_API_URL: environment.ANCHORLY_API_URL ?? DEFAULT_API_URL,
+  });
 
   if (!result.success) {
     throw new Error(`Invalid configuration:\n${z.prettifyError(result.error)}`);

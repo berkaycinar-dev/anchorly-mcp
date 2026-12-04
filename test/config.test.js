@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { DEFAULT_API_URL, loadConfig } from "../src/config.js";
 
 const TOKEN = `anc_${"a".repeat(43)}`;
 
@@ -15,6 +15,20 @@ describe("loadConfig", () => {
       token: TOKEN,
       timeoutMs: 90000,
     });
+  });
+
+  it("uses Anchorly's live API when ANCHORLY_API_URL is not set", () => {
+    expect(DEFAULT_API_URL).toBe("https://anchorly-api-sssx.onrender.com");
+    expect(loadConfig({ ANCHORLY_TOKEN: TOKEN }).apiUrl).toBe(DEFAULT_API_URL);
+  });
+
+  it("lets ANCHORLY_API_URL point to a self-hosted API", () => {
+    expect(
+      loadConfig({
+        ANCHORLY_API_URL: "http://localhost:3000",
+        ANCHORLY_TOKEN: TOKEN,
+      }).apiUrl,
+    ).toBe("http://localhost:3000");
   });
 
   it("explains a missing or wrong token without echoing it", () => {
