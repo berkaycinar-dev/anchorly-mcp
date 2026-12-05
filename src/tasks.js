@@ -53,9 +53,28 @@ function byDateAndTime(first, second) {
   return firstKey.localeCompare(secondKey) || first.order - second.order;
 }
 
-export function filterTasks(tasks, { from, to, status = "open", projectId }) {
+// Lower case that treats I, ı, İ and i as one letter, so a search matches
+// whether it was typed with Turkish or English casing rules.
+export function foldForSearch(text) {
+  return text
+    .normalize("NFC")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/\u0307/g, "")
+    .replace(/ı/g, "i");
+}
+
+export function filterTasks(
+  tasks,
+  { from, to, status = "open", projectId, query },
+) {
+  const needle = query ? foldForSearch(query) : null;
+
   return tasks
     .filter((task) => {
+      if (needle && !foldForSearch(task.title).includes(needle)) {
+        return false;
+      }
+
       if (status === "open" && task.completed) {
         return false;
       }
@@ -85,6 +104,38 @@ export function filterTasks(tasks, { from, to, status = "open", projectId }) {
       return true;
     })
     .sort(byDateAndTime);
+}
+
+// Keeps one task per repeating series from a sorted list: the first one on
+// or after today, or the latest when the whole series is in the past. Returns
+// the kept tasks in order and how many tasks of each series were in the list.
+export function collapseSeries(tasks, today) {
+  const groups = new Map();
+
+  for (const task of tasks) {
+    if (task.repeatGroupId) {
+      const group = groups.get(task.repeatGroupId) ?? [];
+
+      group.push(task);
+      groups.set(task.repeatGroupId, group);
+    }
+  }
+
+  const kept = new Set();
+  const seriesCounts = new Map();
+
+  for (const group of groups.values()) {
+    const next =
+      group.find((task) => task.date && task.date >= today) ?? group.at(-1);
+
+    kept.add(next);
+    seriesCounts.set(next.id, group.length);
+  }
+
+  return {
+    tasks: tasks.filter((task) => !task.repeatGroupId || kept.has(task)),
+    seriesCounts,
+  };
 }
 
 // Same rule as the Today page in the app: tasks dated today, plus undated

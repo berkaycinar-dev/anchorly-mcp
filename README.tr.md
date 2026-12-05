@@ -7,26 +7,29 @@
 ![MCP](https://img.shields.io/badge/MCP-stdio-000000)
 ![Vitest](https://img.shields.io/badge/Tested%20with-Vitest-6E9F18?logo=vitest&logoColor=white)
 
-Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anchorly) için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude Code'un ya da başka bir MCP istemcisinin bir Anchorly hesabındaki görevleri okumasını, eklemesini ve tamamlamasını; projeleri, günlük rutinleri ve takvimi okumasını sağlar. [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) ile kişisel erişim token'ı üzerinden konuşur ve yerelde stdio üzerinden çalışır.
+Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anchorly) için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude Code'un ya da başka bir MCP istemcisinin bir Anchorly hesabındaki görevleri ve adımlarını okumasını, eklemesini, düzenlemesini ve tamamlamasını; projeleri, günlük rutinleri ve takvimi okumasını sağlar. [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) ile kişisel erişim token'ı üzerinden konuşur ve yerelde stdio üzerinden çalışır.
 
 ---
 
 ## Araçlar
 
-| Araç            | Ne yapar                                                                                                                               | API çağrısı                                       | Kapsam                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
-| `list_tasks`    | Tarih aralığı, durum (`open`, `completed`, `all`) ve projeye göre süzülmüş görevler                                                    | `GET /tasks`                                      | `tasks:read`                  |
-| `get_today`     | Bugün sayfası: günün görevleri, önceki günlerden açık kalanlar, bugünkü işaretleriyle rutinler                                         | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
-| `get_calendar`  | En fazla 62 gün için tarihli görevler, güne göre gruplu (Anchorly takvimi görev tarihlerinden oluşur)                                  | `GET /tasks`                                      | `tasks:read`                  |
-| `create_task`   | Başlık, tarih, saat, kategori, proje, pano sütunu, açıklama, önem ve adımlarla görev ekler                                             | `POST /tasks`                                     | `tasks:write`                 |
-| `update_task`   | Görevin proje panosundaki sütunu (`boardStatus`) dahil bazı alanlarını değiştirir; `null` tarihi, saati, projeyi ya da sütunu temizler | `PATCH /tasks/{id}`                               | `tasks:write`                 |
-| `complete_task` | Görevi tamamlandı olarak işaretler ya da yeniden açar                                                                                  | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
-| `list_projects` | Projeler ve ID'leri                                                                                                                    | `GET /projects`                                   | `projects:read`               |
-| `list_routines` | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                                                        | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
+| Araç               | Ne yapar                                                                                                                                                                | API çağrısı                                           | Kapsam                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------- |
+| `list_tasks`       | Tarih aralığı, durum (`open`, `completed`, `all`), proje ve başlıktaki metne (`query`) göre süzülmüş görevler; `collapseSeries` her tekrarlanan seriyi bir kez gösterir | `GET /tasks`                                          | `tasks:read`                  |
+| `get_today`        | Bugün sayfası: günün görevleri, önceki günlerden açık kalanlar, bugünkü işaretleriyle rutinler                                                                          | `GET /tasks`, `GET /routines`, `/routines/checks`     | `tasks:read`, `routines:read` |
+| `get_calendar`     | En fazla 62 gün için tarihli görevler, güne göre gruplu (Anchorly takvimi görev tarihlerinden oluşur)                                                                   | `GET /tasks`                                          | `tasks:read`                  |
+| `create_task`      | Başlık, tarih, saat, kategori, proje, pano sütunu, açıklama, önem, adımlar ve tekrarla görev ekler                                                                      | `POST /tasks`, `POST /tasks/bulk`                     | `tasks:write`                 |
+| `update_task`      | Görevin pano sütunu (`boardStatus`) ve `repeat` dahil bazı alanlarını değiştirir; `null` tarihi, saati, projeyi ya da sütunu temizler                                   | `GET /tasks`, `PATCH /tasks/{id}`, `POST /tasks/bulk` | `tasks:read`, `tasks:write`   |
+| `complete_task`    | Görevi tamamlandı olarak işaretler ya da yeniden açar                                                                                                                   | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
+| `add_task_step`    | Göreve sona ya da bir sıraya kontrol listesi adımı ekler                                                                                                                | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
+| `update_task_step` | Adımı işaretler, işaretini kaldırır ya da yeniden adlandırır; ID'si değişmez                                                                                            | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
+| `remove_task_step` | Görevden tek bir adımı kaldırır                                                                                                                                         | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
+| `list_projects`    | Projeler ve ID'leri                                                                                                                                                     | `GET /projects`                                       | `projects:read`               |
+| `list_routines`    | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                                                                                         | `GET /routines`, `GET /routines/checks`               | `routines:read`               |
 
 Token'da `projects:read` varsa görev sonuçlarına proje adları eklenir; yoksa görev araçları yine çalışır. Her girdi, istek gönderilmeden önce Zod ile doğrulanır.
 
-**Silme aracı yoktur.** Silme uygulamada kalır; böylece model yanlışlıkla veri silemez.
+**Görev, proje ya da rutin silen bir araç yoktur.** Silme uygulamada kalır; böylece model yanlışlıkla veri silemez. Tek istisna, yalnızca bir kontrol listesi adımını kaldıran `remove_task_step`'tir. Rutinler salt okunurdur: kişisel erişim token'ının rutin işaretleme kapsamı yoktur.
 
 ---
 
@@ -123,7 +126,9 @@ Bkz. `.env.example`. Sunucu yalnızca ortam değişkenlerini okur; `.env` dosyas
 - **Uygulamayla aynı kurallar:** yeni görevler oluşturulma zamanına göre sıralanır, `get_today` Bugün sayfasının gösterdiğini gösterir, görev tamamlanınca tamamlanma tarihi olarak görevin tarihi (tarihsiz görevlerde bugün) yazılır. Yazma istekleri `X-Client-Time` gönderir; böylece API'nin son yazan kazanır kuralı bunları uygulamadaki düzenlemelerle karşılaştırır.
 - **Anlaşılır hatalar:** geçersiz ya da iptal edilmiş token, eksik kapsam, bulunamayan görev, istek sınırı ya da ulaşılamayan API için ne yapılacağını söyleyen kısa bir mesaj döner. Token hiçbir mesajda görünmez; stdout yalnızca MCP protokolünü taşır, durum satırları stderr'e yazılır.
 - **Proje panosu:** `boardStatus` `todo` ya da `doing` olur. Panonun tamamlandı sütunu tamamlanmış görevleri gösterir; onun için `complete_task` kullanılır. Uygulamada kartı taşımak gibi, `todo` ya da `doing` vermek tamamlanmış görevi yeniden açar; `null` sütunu görevin adımlarına göre uygulamaya bırakır.
-- **Tekrarlanan görevler:** `create_task` tek seferlik görev oluşturur. Tekrarlanan görevler uygulamada kurulur.
+- **Tekrarlanan görevler:** uygulama tekrarlanan görevi her gün için ayrı bir görev olarak saklar. `repeat` `daily` ya da `weekly` olunca (tarih gerekir) `create_task` ve `update_task` 120 gün ilerisine kadarki kopyaları, uygulamanın vereceği ID'lerle tek istekte oluşturur; uygulama da kopyaları tamamlamayı sürdürür. `repeat: "none"` seriyi durdurur. Serisinde sonraki kopyaları olan bir görev değiştirilmez, çünkü bu o kopyaları silmek demektir: tekrarı uygulamada değiştir.
+- **Arama:** `query` başlıkta büyük-küçük harf ayırmadan arar; `I`, `ı`, `İ` ve `i` birbirini tutar, böylece Türkçe ve İngilizce yazım ikisi de çalışır. `collapseSeries` ile her tekrarlanan seri bir kez görünür: bugünden itibaren sıradaki görevi (seri geçmişte kaldıysa en sonuncusu) ve `seriesCount` ile.
+- **Adımlar:** adım araçları görevi okur ve kontrol listesinin tamamını geri gönderir; diğer adımların ID'leri değişmez.
 
 ---
 

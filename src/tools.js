@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AnchorlyApiError } from "./apiClient.js";
+import { REPEAT_RULES, generateOccurrences } from "./repeat.js";
 import {
   BOARD_STATUSES,
   TASK_CATEGORIES,
   TASK_STATUSES,
+  collapseSeries,
   filterTasks,
   isOverdueOn,
   isVisibleOn,
@@ -13,6 +15,7 @@ import {
 } from "./tasks.js";
 
 const MAX_CALENDAR_DAYS = 62;
+const MAX_STEPS = 100;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const date = z.iso.date().describe("A day as YYYY-MM-DD");
@@ -23,6 +26,13 @@ const boardStatus = z
   .describe(
     "Project board column: todo or doing. The done column holds completed tasks; use complete_task for it",
   );
+const repeat = z
+  .enum(REPEAT_RULES)
+  .describe(
+    "daily or weekly makes the task repeat from its date (copies are created up to 120 days ahead, as in the app); none stops repeating",
+  );
+const stepId = z.uuid().describe("Step id, from the task's steps");
+const stepText = z.string().trim().min(1).max(500);
 const dueTime = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM in 24-hour time")
@@ -62,6 +72,10 @@ function withErrors(handler) {
   };
 }
 
+function addedStep(text) {
+  return { id: randomUUID(), text, done: false };
+}
+
 function daysBetween(from, to) {
   return Math.round((Date.parse(to) - Date.parse(from)) / DAY_IN_MS) + 1;
 }
@@ -85,7 +99,14 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
   }
 
   async function findTask(id) {
-    const task = (await api.listTasks()).find((item) => item.id === id);
+    const { task } = await findTaskAmongAll(id);
+
+    return task;
+  }
+
+  async function findTaskAmongAll(id) {
+    const tasks = await api.listTasks();
+    const task = tasks.find((item) => item.id === id);
 
     if (!task) {
       throw new AnchorlyApiError(`No task with id ${id} in this account.`, {
@@ -93,7 +114,56 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
       });
     }
 
-    return task;
+    return { task, tasks };
+  }
+
+  // Sends a task change together with the copies of a new repeating series,
+  // in one request so either all of it is saved or none.
+  async function saveWithOccurrences(firstOperation, baseTask) {
+    const occurrences = generateOccurrences(baseTask, today());
+
+    if (occurrences.length === 0) {
+      return { task: await sendSingle(firstOperation), occurrences: 0 };
+    }
+
+    const { results } = await api.bulkTasks([
+      firstOperation,
+      ...occurrences.map((occurrence) => ({
+        type: "create",
+        task: occurrence,
+      })),
+    ]);
+
+    return { task: results[0].task, occurrences: occurrences.length };
+  }
+
+  function sendSingle(operation) {
+    return operation.type === "create"
+      ? api.createTask(operation.task)
+      : api.updateTask(operation.id, operation.patch);
+  }
+
+  async function changeSteps(id, change) {
+    const task = await findTask(id);
+    const steps = change(
+      task.steps.map((item) => ({ ...item })),
+      task,
+    );
+    const updated = await api.updateTask(id, { steps });
+
+    return reply({ updated: summarizeTask(updated) });
+  }
+
+  function stepIndex(task, id) {
+    const index = task.steps.findIndex((item) => item.id === id);
+
+    if (index === -1) {
+      throw new AnchorlyApiError(`Task ${task.id} has no step with id ${id}.`, {
+        status: 404,
+      });
+    }
+
+    return index;
   }
 
   async function routinesOn(day) {
@@ -119,7 +189,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "List tasks",
       description:
-        "List the user's Anchorly tasks, sorted by date and time. Filter by a date range (tasks without a date are left out when a range is given), status and project.",
+        "List the user's Anchorly tasks, sorted by date and time. Filter by a date range (tasks without a date are left out when a range is given), status, project and words in the title. Repeating tasks are stored as one task per day; collapseSeries shows each series once.",
       inputSchema: {
         from: date.optional().describe("First day to include (YYYY-MM-DD)"),
         to: date.optional().describe("Last day to include (YYYY-MM-DD)"),
@@ -128,10 +198,25 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
           .default("open")
           .describe("open (default), completed or all"),
         projectId: projectId.optional(),
+        query: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "Text the title must contain; case-insensitive, and I, ı, İ and i all match each other",
+          ),
+        collapseSeries: z
+          .boolean()
+          .default(false)
+          .describe(
+            "true lists each repeating series once: its next task from today (or its latest, if all are past), with seriesCount",
+          ),
       },
       annotations: READ_ONLY,
     },
-    withErrors(async ({ from, to, status, projectId: project }) => {
+    withErrors(async ({ from, to, status, projectId: project, ...options }) => {
       if (from && to && from > to) {
         return fail("from must not be after to.");
       }
@@ -145,11 +230,26 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
         to,
         status,
         projectId: project,
+        query: options.query,
       });
 
+      if (!options.collapseSeries) {
+        return reply({
+          count: found.length,
+          tasks: found.map((task) => summarizeTask(task, names)),
+        });
+      }
+
+      const collapsed = collapseSeries(found, today());
+
       return reply({
-        count: found.length,
-        tasks: found.map((task) => summarizeTask(task, names)),
+        count: collapsed.tasks.length,
+        tasks: collapsed.tasks.map((task) => ({
+          ...summarizeTask(task, names),
+          ...(collapsed.seriesCounts.has(task.id) && {
+            seriesCount: collapsed.seriesCounts.get(task.id),
+          }),
+        })),
       });
     }),
   );
@@ -246,7 +346,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "Create a task",
       description:
-        "Add a task to Anchorly. Without a date it appears on the Today page (or only in its project when projectId is set).",
+        "Add a task to Anchorly. Without a date it appears on the Today page (or only in its project when projectId is set). With repeat daily or weekly (needs a date), the copies up to 120 days ahead are created too, as in the app.",
       inputSchema: {
         title: z.string().trim().min(1).max(500),
         date: date.optional(),
@@ -264,11 +364,18 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
           .optional()
           .describe("Checklist items, in order"),
         boardStatus: boardStatus.optional(),
+        repeat: repeat.optional(),
       },
       annotations: { ...WRITE, idempotentHint: false },
     },
     withErrors(async (input) => {
-      const task = await api.createTask({
+      const repeats = input.repeat !== undefined && input.repeat !== "none";
+
+      if (repeats && !input.date) {
+        return fail("A repeating task needs a date.");
+      }
+
+      const body = {
         id: randomUUID(),
         title: input.title,
         // Same rule as the app: new tasks are ordered by creation time.
@@ -287,9 +394,22 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
             done: false,
           })),
         }),
-      });
+        ...(repeats && { repeat: input.repeat, repeatGroupId: randomUUID() }),
+      };
 
-      return reply({ created: summarizeTask(task) });
+      if (!repeats) {
+        return reply({ created: summarizeTask(await api.createTask(body)) });
+      }
+
+      const { task, occurrences } = await saveWithOccurrences(
+        { type: "create", task: body },
+        { ...body, steps: body.steps ?? [] },
+      );
+
+      return reply({
+        created: summarizeTask(task),
+        repeatCopiesCreated: occurrences,
+      });
     }),
   );
 
@@ -298,7 +418,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "Update a task",
       description:
-        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. boardStatus moves the task to the todo or doing column of its project board and, like moving a card in the app, opens it again if it was completed; null lets the app pick the column from the steps. To mark a task done, use complete_task.",
+        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. boardStatus moves the task to the todo or doing column of its project board and, like moving a card in the app, opens it again if it was completed; null lets the app pick the column from the steps. repeat daily or weekly makes the task the start of a new series and creates its copies up to 120 days ahead; repeat none stops it. Changing repeat in the middle of a series (a task with later copies) is refused, because the later copies would have to be deleted: do that in the app. To mark a task done, use complete_task; to change steps, use the step tools.",
       inputSchema: {
         id: taskId,
         title: z.string().trim().min(1).max(500).optional(),
@@ -309,10 +429,11 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
         description: z.string().max(10000).optional(),
         important: z.boolean().optional(),
         boardStatus: boardStatus.nullable().optional(),
+        repeat: repeat.optional(),
       },
       annotations: { ...WRITE, idempotentHint: true },
     },
-    withErrors(async ({ id, ...fields }) => {
+    withErrors(async ({ id, repeat: repeatRule, ...fields }) => {
       const patch = {};
 
       for (const [name, value] of Object.entries(fields)) {
@@ -326,7 +447,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
             : value;
       }
 
-      if (Object.keys(patch).length === 0) {
+      if (Object.keys(patch).length === 0 && repeatRule === undefined) {
         return fail("Give at least one field to change.");
       }
 
@@ -336,9 +457,55 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
         patch.completedAt = null;
       }
 
-      const task = await api.updateTask(id, patch);
+      if (repeatRule === undefined) {
+        return reply({
+          updated: summarizeTask(await api.updateTask(id, patch)),
+        });
+      }
 
-      return reply({ updated: summarizeTask(task) });
+      const { task: current, tasks } = await findTaskAmongAll(id);
+      const hasLaterCopies =
+        Boolean(current.repeatGroupId) &&
+        tasks.some(
+          (item) =>
+            item.repeatGroupId === current.repeatGroupId &&
+            item.id !== current.id &&
+            item.date > current.date,
+        );
+
+      if (hasLaterCopies) {
+        return fail(
+          "This task has later copies in its repeating series. Changing or stopping the series removes them, and this server does not delete tasks: change the repeat in the Anchorly app, or use the last task of the series.",
+        );
+      }
+
+      if (repeatRule === "none") {
+        patch.repeat = "none";
+        patch.repeatGroupId = null;
+
+        return reply({
+          updated: summarizeTask(await api.updateTask(id, patch)),
+        });
+      }
+
+      const changed = { ...current, ...patch };
+
+      if (!changed.date) {
+        return fail("A repeating task needs a date.");
+      }
+
+      patch.repeat = repeatRule;
+      patch.repeatGroupId = randomUUID();
+
+      const { task, occurrences } = await saveWithOccurrences(
+        { type: "update", id, patch },
+        { ...changed, ...patch },
+      );
+
+      return reply({
+        updated: summarizeTask(task),
+        repeatCopiesCreated: occurrences,
+      });
     }),
   );
 
@@ -366,6 +533,97 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
 
       return reply({ updated: summarizeTask(updated) });
     }),
+  );
+
+  server.registerTool(
+    "add_task_step",
+    {
+      title: "Add a step to a task",
+      description:
+        "Add a checklist step to an existing task, at the end or at a position. Other steps keep their ids.",
+      inputSchema: {
+        id: taskId,
+        text: stepText,
+        position: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("1 puts it first; leave out to add it at the end"),
+      },
+      annotations: { ...WRITE, idempotentHint: false },
+    },
+    withErrors(async ({ id, text, position }) =>
+      changeSteps(id, (steps) => {
+        if (steps.length >= MAX_STEPS) {
+          throw new AnchorlyApiError(
+            `A task can have at most ${MAX_STEPS} steps.`,
+          );
+        }
+
+        steps.splice(
+          position === undefined ? steps.length : position - 1,
+          0,
+          addedStep(text),
+        );
+
+        return steps;
+      }),
+    ),
+  );
+
+  server.registerTool(
+    "update_task_step",
+    {
+      title: "Update a step of a task",
+      description:
+        "Tick or untick a checklist step (done), or rename it (text). The step keeps its id.",
+      inputSchema: {
+        id: taskId,
+        stepId,
+        text: stepText.optional(),
+        done: z.boolean().optional(),
+      },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    withErrors(async ({ id, stepId: target, text, done }) => {
+      if (text === undefined && done === undefined) {
+        return fail("Give text, done or both.");
+      }
+
+      return changeSteps(id, (steps, task) => {
+        const index = stepIndex(task, target);
+
+        steps[index] = {
+          ...steps[index],
+          ...(text !== undefined && { text }),
+          ...(done !== undefined && { done }),
+        };
+
+        return steps;
+      });
+    }),
+  );
+
+  server.registerTool(
+    "remove_task_step",
+    {
+      title: "Remove a step from a task",
+      description:
+        "Remove one checklist step from a task. The task and its other steps stay.",
+      inputSchema: {
+        id: taskId,
+        stepId,
+      },
+      annotations: { ...WRITE, destructiveHint: true, idempotentHint: true },
+    },
+    withErrors(async ({ id, stepId: target }) =>
+      changeSteps(id, (steps, task) => {
+        const index = stepIndex(task, target);
+
+        return steps.filter((_, position) => position !== index);
+      }),
+    ),
   );
 
   server.registerTool(
