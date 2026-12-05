@@ -168,12 +168,23 @@ export function createApiClient({
       request("PATCH", `/tasks/${encodeURIComponent(id)}`, { body: patch }),
     bulkTasks: (operations) =>
       request("POST", "/tasks/bulk", { body: { operations } }),
+    stopSeries: (repeatGroupId, endDate) =>
+      request(
+        "POST",
+        `/tasks/series/${encodeURIComponent(repeatGroupId)}/stop`,
+        { body: { endDate } },
+      ),
     listProjects: () => request("GET", "/projects"),
     createProject: (project) => request("POST", "/projects", { body: project }),
     updateProject: (id, patch) =>
       request("PATCH", `/projects/${encodeURIComponent(id)}`, { body: patch }),
     listRoutines: () => request("GET", "/routines"),
     listRoutineChecks: () => request("GET", "/routines/checks"),
+    createRoutine: (routine) => request("POST", "/routines", { body: routine }),
+    updateRoutine: (id, patch) =>
+      request("PATCH", `/routines/${encodeURIComponent(id)}`, { body: patch }),
+    reorderRoutines: (orderedIds) =>
+      request("POST", "/routines/reorder", { body: { orderedIds } }),
     setRoutineCheck: (id, day, checked) =>
       request(
         "PUT",

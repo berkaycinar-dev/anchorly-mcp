@@ -36,6 +36,7 @@ const routineId = z
   .uuid()
   .describe("Routine id, from list_routines or get_today");
 const projectName = z.string().trim().min(1).max(100);
+const routineTitle = z.string().trim().min(1).max(100);
 const projectColor = z
   .enum(PROJECT_COLORS)
   .describe("Color key from the app's project color picker");
@@ -434,7 +435,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "Update a task",
       description:
-        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. boardStatus moves the task to the todo or doing column of its project board and, like moving a card in the app, opens it again if it was completed; null lets the app pick the column from the steps. repeat daily or weekly makes the task the start of a new series and creates its copies up to 120 days ahead; repeat none stops it. Changing repeat in the middle of a series (a task with later copies) is refused, because the later copies would have to be deleted: do that in the app. To mark a task done, use complete_task; to change steps, use the step tools.",
+        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. boardStatus moves the task to the todo or doing column of its project board and, like moving a card in the app, opens it again if it was completed; null lets the app pick the column from the steps. repeat daily or weekly makes the task the start of a new series and creates its copies up to 120 days ahead; repeat none stops it. On the last task of a series, the earlier copies stop repeating too, so the app does not create the copies again. Changing repeat in the middle of a series (a task with later copies) is refused, because the later copies would have to be removed: use stop_series for that. To mark a task done, use complete_task; to change steps, use the step tools.",
       inputSchema: {
         id: taskId,
         title: z.string().trim().min(1).max(500).optional(),
@@ -491,8 +492,14 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
 
       if (hasLaterCopies) {
         return fail(
-          "This task has later copies in its repeating series. Changing or stopping the series removes them, and this server does not delete tasks: change the repeat in the Anchorly app, or use the last task of the series.",
+          "This task has later copies in its repeating series, and changing the repeat would remove them. To end the series, use stop_series (it removes only the unfinished copies after the end date); to change the repeat, use the last task of the series or the Anchorly app.",
         );
+      }
+
+      if (current.repeatGroupId && current.date) {
+        // The earlier copies keep the old series; stopping it keeps the app
+        // from topping it up again from its latest copy.
+        await api.stopSeries(current.repeatGroupId, current.date);
       }
 
       if (repeatRule === "none") {
@@ -521,6 +528,45 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
       return reply({
         updated: summarizeTask(task),
         repeatCopiesCreated: occurrences,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "stop_series",
+    {
+      title: "Stop a repeating series",
+      description:
+        "End a repeating (daily or weekly) series on endDate, today by default. Removes only the series' unfinished copies dated after endDate. Kept: every copy on or before endDate (done or not), and finished copies after it. The kept copies stop repeating, so the app does not create them again, and they stay in the series in the app's archive. endDate cannot be in the past. Pass any task of the series as id. Nothing else is deleted; there is no tool to delete tasks.",
+      inputSchema: {
+        id: taskId.describe("Any task of the series, from list_tasks"),
+        endDate: date
+          .optional()
+          .describe(
+            "Last day of the series (YYYY-MM-DD); defaults to today. Unfinished copies after it are removed",
+          ),
+      },
+      annotations: { ...WRITE, destructiveHint: true, idempotentHint: true },
+    },
+    withErrors(async ({ id, endDate = today() }) => {
+      if (endDate < today()) {
+        return fail(
+          `endDate must be today (${today()}) or later: past copies are always kept.`,
+        );
+      }
+
+      const task = await findTask(id);
+
+      if (!task.repeatGroupId) {
+        return fail(`Task ${id} is not part of a repeating series.`);
+      }
+
+      const result = await api.stopSeries(task.repeatGroupId, endDate);
+
+      return reply({
+        stopped: { title: task.title, endDate },
+        removedCopies: result.removedCount,
+        keptCopies: result.keptCount,
       });
     }),
   );
@@ -743,5 +789,78 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     withErrors(async ({ id, date: day = today(), checked }) =>
       reply({ updated: await api.setRoutineCheck(id, day, checked) }),
     ),
+  );
+
+  server.registerTool(
+    "create_routine",
+    {
+      title: "Create a daily routine",
+      description:
+        "Add a daily routine at the end of the list. Returns its id, for check_routine, update_routine and reorder_routines.",
+      inputSchema: {
+        title: routineTitle,
+      },
+      annotations: { ...WRITE, idempotentHint: false },
+    },
+    withErrors(async ({ title }) => {
+      const routine = await api.createRoutine({ id: randomUUID(), title });
+
+      return reply({ created: routine });
+    }),
+  );
+
+  server.registerTool(
+    "update_routine",
+    {
+      title: "Rename a daily routine",
+      description:
+        "Rename a daily routine. Its check marks and place in the list stay.",
+      inputSchema: {
+        id: routineId,
+        title: routineTitle,
+      },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    withErrors(async ({ id, title }) =>
+      reply({ updated: await api.updateRoutine(id, { title }) }),
+    ),
+  );
+
+  server.registerTool(
+    "reorder_routines",
+    {
+      title: "Reorder daily routines",
+      description:
+        "Set the display order of the daily routines. The listed routines come first, in the given order; routines left out keep their order after them. Returns the new order.",
+      inputSchema: {
+        orderedIds: z
+          .array(routineId)
+          .min(1)
+          .max(500)
+          .refine((ids) => new Set(ids).size === ids.length, {
+            message: "List each routine once",
+          })
+          .describe("Routine ids in the new order, from list_routines"),
+      },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    withErrors(async ({ orderedIds }) => {
+      await api.reorderRoutines(orderedIds);
+
+      try {
+        const routines = await api.listRoutines();
+
+        return reply({
+          routines: routines.map(({ id, title }) => ({ id, title })),
+        });
+      } catch (error) {
+        // The order is saved; reading it back needs routines:read.
+        if (error instanceof AnchorlyApiError && error.status === 403) {
+          return reply({ reordered: orderedIds });
+        }
+
+        throw error;
+      }
+    }),
   );
 }

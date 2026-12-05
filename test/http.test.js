@@ -76,7 +76,7 @@ describe("stateless MCP handler", () => {
     const { tools } = await client.listTools();
     const result = await client.callTool({ name: "list_tasks", arguments: {} });
 
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(18);
     expect(JSON.parse(result.content[0].text).tasks[0].title).toBe(
       "From the API",
     );
