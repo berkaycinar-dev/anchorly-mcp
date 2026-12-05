@@ -2,7 +2,7 @@
   "name": "anchorly-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "MCP server that connects Claude Code and other MCP clients to an Anchorly account with a personal access token.",
+  "description": "MCP server that connects Claude Code and other MCP clients to an Anchorly account with a personal access token. Also exports the tools for Anchorly's remote (OAuth) MCP endpoint.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -10,6 +10,10 @@
   },
   "bin": {
     "anchorly-mcp": "src/index.js"
+  },
+  "exports": {
+    ".": "./src/library.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "src"
