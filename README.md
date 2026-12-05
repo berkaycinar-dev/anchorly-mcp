@@ -7,7 +7,7 @@
 ![MCP](https://img.shields.io/badge/MCP-stdio-000000)
 ![Vitest](https://img.shields.io/badge/Tested%20with-Vitest-6E9F18?logo=vitest&logoColor=white)
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for [Anchorly](https://github.com/berkaycinar-dev/Anchorly), a task and habit dashboard. It lets Claude Code, or any other MCP client, read, add and edit tasks and their steps, complete them, and read projects, daily routines and the calendar of an Anchorly account. It talks to the [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) with a personal access token and runs locally over stdio.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for [Anchorly](https://github.com/berkaycinar-dev/Anchorly), a task and habit dashboard. It lets Claude Code, or any other MCP client, read, add and edit tasks and their steps, complete them, and read projects, daily routines and the calendar of an Anchorly account. It talks to the [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) with a personal access token and runs locally over stdio, and its tools are also served by the Anchorly API at `/mcp` with OAuth for [Claude on the web, desktop and mobile](#remote-claude-on-the-web-desktop-and-mobile).
 
 ---
 
@@ -122,6 +122,33 @@ The token is stored in the client's MCP configuration. Treat that file like a pa
 
 See `.env.example`. The server reads only the environment; it does not load a `.env` file.
 
+## Remote: Claude on the web, desktop and mobile
+
+Claude's apps reach MCP servers over the internet, not over stdio. For them the [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) serves these same tools at `/mcp` over Streamable HTTP and signs Claude in with OAuth; no token is pasted anywhere.
+
+1. In Claude, open **Settings > Connectors**, select **Add custom connector** and enter `https://anchorly-api-sssx.onrender.com/mcp` (Anchorly shows the address under **Settings > Access tokens**).
+2. Claude opens Anchorly's approval page. Sign in if needed, check what it asks for and select **Allow**.
+3. The connector works on every Claude app signed in to the same account, including mobile. Disconnect it in Anchorly under **Settings > Access tokens > Connected apps**, or remove it in Claude.
+
+This package is the single source of the tools. Besides the stdio server it exports what the API mounts:
+
+```js
+import {
+  createApiClient,
+  createServer,
+  createStatelessMcpHandler,
+} from "anchorly-mcp";
+
+const handle = createStatelessMcpHandler({
+  // Called per request, after the host has checked the caller's token.
+  getApi: (request) =>
+    createApiClient({ apiUrl, token: request.mcpAuth.token, remote: true }),
+});
+// POST /mcp -> handle(request, response, parsedBody); GET and DELETE answer 405.
+```
+
+The handler is stateless (no sessions or SSE streams) and does no authentication itself; the host must answer unauthenticated requests with `401` first. `remote: true` only changes error messages to "reconnect in Claude".
+
 ---
 
 ## Behaviour
@@ -151,6 +178,8 @@ Tests connect a real MCP client to the server in memory and check the HTTP reque
 ```text
 src/
 ├── index.js      entry point: reads the environment, starts the stdio transport
+├── library.js    package exports for Anchorly's API (remote /mcp)
+├── http.js       stateless Streamable HTTP handler
 ├── server.js     creates the MCP server
 ├── tools.js      tool definitions and input schemas
 ├── apiClient.js  HTTP client: token, timeout, one retry, readable errors
