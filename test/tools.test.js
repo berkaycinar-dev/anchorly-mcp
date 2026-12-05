@@ -65,7 +65,7 @@ function readRoutes(overrides = {}) {
 }
 
 describe("tools", () => {
-  it("lists the tools; only removing a step deletes anything", async () => {
+  it("lists the tools; only removing a step and stopping a series delete anything", async () => {
     const { client } = await connect(createFetch({}));
     const { tools } = await client.listTools();
 
@@ -74,6 +74,7 @@ describe("tools", () => {
       "check_routine",
       "complete_task",
       "create_project",
+      "create_routine",
       "create_task",
       "get_calendar",
       "get_today",
@@ -81,15 +82,19 @@ describe("tools", () => {
       "list_routines",
       "list_tasks",
       "remove_task_step",
+      "reorder_routines",
+      "stop_series",
       "update_project",
+      "update_routine",
       "update_task",
       "update_task_step",
     ]);
     expect(
       tools
         .filter((tool) => tool.annotations.destructiveHint)
-        .map((tool) => tool.name),
-    ).toEqual(["remove_task_step"]);
+        .map((tool) => tool.name)
+        .sort(),
+    ).toEqual(["remove_task_step", "stop_series"]);
     expect(
       tools.find((tool) => tool.name === "list_tasks").annotations,
     ).toMatchObject({ readOnlyHint: true });
@@ -668,6 +673,14 @@ describe("tools", () => {
       });
       const fetch = createFetch({
         "GET /tasks": [earlier, last],
+        [`POST /tasks/series/${group}/stop`]: ({ body }) =>
+          jsonResponse(200, {
+            repeatGroupId: group,
+            endDate: body.endDate,
+            removedCount: 0,
+            keptCount: 2,
+            removedIds: [],
+          }),
         [`PATCH /tasks/${last.id}`]: ({ body }) =>
           jsonResponse(200, task({ ...last, ...body })),
       });
@@ -675,10 +688,67 @@ describe("tools", () => {
 
       await call("update_task", { id: last.id, repeat: "none" });
 
-      expect(sentRequests(fetch).at(-1).body).toEqual({
+      const writes = sentRequests(fetch).filter((r) => r.method !== "GET");
+
+      // The earlier copy stops repeating too, so the app does not top the
+      // series up again from it.
+      expect(writes.map((r) => `${r.method} ${r.path}`)).toEqual([
+        `POST /tasks/series/${group}/stop`,
+        `PATCH /tasks/${last.id}`,
+      ]);
+      expect(writes[0].body).toEqual({ endDate: "2026-12-08" });
+      expect(writes[1].body).toEqual({
         repeat: "none",
         repeatGroupId: null,
       });
+    });
+
+    it("stops the old series before starting a new one from its last task", async () => {
+      const group = "5f0c1a2e-8a4b-4c1d-9e2f-3a4b5c6d7e8f";
+      const last = task({
+        id: "00000000-0000-4000-8000-000000000313",
+        date: "2026-12-04",
+        repeat: "daily",
+        repeatGroupId: group,
+      });
+      const fetch = createFetch({
+        "GET /tasks": [last],
+        [`POST /tasks/series/${group}/stop`]: () =>
+          jsonResponse(200, {
+            repeatGroupId: group,
+            endDate: "2026-12-04",
+            removedCount: 0,
+            keptCount: 1,
+            removedIds: [],
+          }),
+        "POST /tasks/bulk": ({ body }) =>
+          jsonResponse(200, {
+            results: body.operations.map((operation) =>
+              operation.type === "update"
+                ? {
+                    type: "update",
+                    status: 200,
+                    task: task({ ...last, ...operation.patch }),
+                  }
+                : { type: "create", status: 201, task: task(operation.task) },
+            ),
+          }),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("update_task", {
+        id: last.id,
+        repeat: "weekly",
+      });
+
+      const writes = sentRequests(fetch).filter((r) => r.method !== "GET");
+
+      expect(writes.map((r) => r.path)).toEqual([
+        `/tasks/series/${group}/stop`,
+        "/tasks/bulk",
+      ]);
+      expect(writes[1].body.operations[0].patch.repeatGroupId).not.toBe(group);
+      expect(data.repeatCopiesCreated).toBe(17);
     });
 
     it("refuses to change the repeat in the middle of a series", async () => {
@@ -703,7 +773,7 @@ describe("tools", () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.text).toContain("Anchorly app");
+      expect(result.text).toContain("stop_series");
       expect(sentRequests(fetch).map((r) => r.method)).toEqual(["GET"]);
     });
 
@@ -849,6 +919,98 @@ describe("tools", () => {
 
       expect(result.isError).toBe(true);
       expect(result.text).toContain("100");
+    });
+  });
+
+  describe("stop_series", () => {
+    const group = "5f0c1a2e-8a4b-4c1d-9e2f-3a4b5c6d7e8f";
+    const copy = task({
+      id: "00000000-0000-4000-8000-000000000401",
+      title: "Stretch",
+      date: "2026-12-04",
+      repeat: "daily",
+      repeatGroupId: group,
+    });
+    const stopRoute = ({ body }) =>
+      jsonResponse(200, {
+        repeatGroupId: group,
+        endDate: body.endDate,
+        removedCount: 119,
+        keptCount: 6,
+        removedIds: [],
+      });
+
+    it("ends the series today by default and reports what was removed and kept", async () => {
+      const fetch = createFetch({
+        "GET /tasks": [copy],
+        [`POST /tasks/series/${group}/stop`]: stopRoute,
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("stop_series", { id: copy.id });
+
+      const stop = sentRequests(fetch).at(-1);
+
+      expect(stop).toMatchObject({
+        method: "POST",
+        path: `/tasks/series/${group}/stop`,
+        body: { endDate: "2026-12-04" },
+      });
+      expect(stop.headers["X-Client-Time"]).toBe(NOW_ISO);
+      expect(data).toEqual({
+        stopped: { title: "Stretch", endDate: "2026-12-04" },
+        removedCopies: 119,
+        keptCopies: 6,
+      });
+    });
+
+    it("ends the series on a later day", async () => {
+      const fetch = createFetch({
+        "GET /tasks": [copy],
+        [`POST /tasks/series/${group}/stop`]: stopRoute,
+      });
+      const { call } = await connect(fetch);
+
+      await call("stop_series", { id: copy.id, endDate: "2026-12-31" });
+
+      expect(sentRequests(fetch).at(-1).body).toEqual({
+        endDate: "2026-12-31",
+      });
+    });
+
+    it("refuses an end date in the past before calling the API", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      const result = await call("stop_series", {
+        id: copy.id,
+        endDate: "2026-12-03",
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("past copies are always kept");
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses a task that is not part of a series", async () => {
+      const fetch = createFetch({ "GET /tasks": TASKS });
+      const { call } = await connect(fetch);
+
+      const result = await call("stop_series", { id: TASKS[0].id });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("not part of a repeating series");
+      expect(sentRequests(fetch).map((r) => r.method)).toEqual(["GET"]);
+    });
+
+    it("says so when the task does not exist", async () => {
+      const fetch = createFetch({ "GET /tasks": [] });
+      const { call } = await connect(fetch);
+
+      const result = await call("stop_series", { id: copy.id });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(`No task with id ${copy.id}`);
     });
   });
 
@@ -1077,6 +1239,140 @@ describe("tools", () => {
 
       expect(result.isError).toBe(true);
       expect(result.text).toBe("Routine not found");
+    });
+  });
+
+  describe("routine management", () => {
+    const SECOND_ROUTINE_ID = "7ac7256e-fcd5-48f3-afe4-4d0e821f16be";
+
+    it("create_routine posts a routine with a client id", async () => {
+      const fetch = createFetch({
+        "POST /routines": ({ body }) => jsonResponse(201, body),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("create_routine", { title: "  Stretch " });
+
+      const [request] = sentRequests(fetch);
+
+      expect(request.body).toEqual({
+        id: expect.stringMatching(UUID),
+        title: "Stretch",
+      });
+      expect(request.headers["X-Client-Time"]).toBe(NOW_ISO);
+      expect(data.created).toEqual(request.body);
+    });
+
+    it("update_routine renames a routine", async () => {
+      const fetch = createFetch({
+        [`PATCH /routines/${ROUTINE_ID}`]: ({ body }) =>
+          jsonResponse(200, { id: ROUTINE_ID, ...body }),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("update_routine", {
+        id: ROUTINE_ID,
+        title: "Read 30 pages",
+      });
+
+      expect(sentRequests(fetch)[0].body).toEqual({ title: "Read 30 pages" });
+      expect(data.updated).toEqual({ id: ROUTINE_ID, title: "Read 30 pages" });
+    });
+
+    it("refuses an empty or too long routine title", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      expect((await call("create_routine", { title: "  " })).isError).toBe(
+        true,
+      );
+      expect(
+        (
+          await call("update_routine", {
+            id: ROUTINE_ID,
+            title: "x".repeat(101),
+          })
+        ).isError,
+      ).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("reorder_routines saves the order and returns it", async () => {
+      const fetch = createFetch({
+        "POST /routines/reorder": () => jsonResponse(204),
+        "GET /routines": [
+          { id: SECOND_ROUTINE_ID, title: "Walk" },
+          { id: ROUTINE_ID, title: "Read 20 pages" },
+        ],
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("reorder_routines", {
+        orderedIds: [SECOND_ROUTINE_ID, ROUTINE_ID],
+      });
+
+      expect(sentRequests(fetch)[0]).toMatchObject({
+        method: "POST",
+        path: "/routines/reorder",
+        body: { orderedIds: [SECOND_ROUTINE_ID, ROUTINE_ID] },
+      });
+      expect(data.routines.map((routine) => routine.id)).toEqual([
+        SECOND_ROUTINE_ID,
+        ROUTINE_ID,
+      ]);
+    });
+
+    it("reorder_routines still reports success without routines:read", async () => {
+      const fetch = createFetch({
+        "POST /routines/reorder": () => jsonResponse(204),
+        "GET /routines": () =>
+          jsonResponse(403, {
+            error: {
+              code: "INSUFFICIENT_SCOPE",
+              message: "This token needs the routines:read scope",
+            },
+          }),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("reorder_routines", {
+        orderedIds: [ROUTINE_ID],
+      });
+
+      expect(data).toEqual({ reordered: [ROUTINE_ID] });
+    });
+
+    it("reorder_routines refuses a repeated id before calling the API", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      const result = await call("reorder_routines", {
+        orderedIds: [ROUTINE_ID, ROUTINE_ID],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("passes on a missing routine", async () => {
+      const { call } = await connect(
+        createFetch({
+          "POST /routines/reorder": () =>
+            jsonResponse(404, {
+              error: {
+                code: "NOT_FOUND",
+                message: "One or more routines were not found",
+              },
+            }),
+        }),
+      );
+
+      const result = await call("reorder_routines", {
+        orderedIds: [ROUTINE_ID],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toBe("One or more routines were not found");
     });
   });
 
