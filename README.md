@@ -24,12 +24,17 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Anchorly
 | `add_task_step`    | Add a checklist step to a task, at the end or at a position                                                                                            | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
 | `update_task_step` | Tick, untick or rename a step; its id stays the same                                                                                                   | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
 | `remove_task_step` | Remove one step from a task                                                                                                                            | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
-| `list_projects`    | Projects with their ids                                                                                                                                | `GET /projects`                                       | `projects:read`               |
+| `list_projects`    | Projects with their ids and colors                                                                                                                     | `GET /projects`                                       | `projects:read`               |
+| `create_project`   | Add a project with a name and an optional color                                                                                                        | `POST /projects`                                      | `projects:write`              |
+| `update_project`   | Rename a project or change its color                                                                                                                   | `PATCH /projects/{id}`                                | `projects:write`              |
 | `list_routines`    | Daily routines and whether each is checked on a day                                                                                                    | `GET /routines`, `GET /routines/checks`               | `routines:read`               |
+| `check_routine`    | Check off a daily routine for a day (today by default), or remove the check mark                                                                       | `PUT /routines/{id}/checks/{date}`                    | `routines:write`              |
 
 Project names are added to task results when the token has `projects:read`; without it, task tools still work. Every input is validated with Zod before a request is sent.
 
-**No tool deletes tasks, projects or routines.** Deleting stays in the app, so a model cannot remove data by mistake; the one exception is `remove_task_step`, which removes a single checklist step. Routines are read-only: a personal access token has no scope to check them off.
+**No tool deletes tasks, projects or routines.** Deleting stays in the app, so a model cannot remove data by mistake; the one exception is `remove_task_step`, which removes a single checklist step. Routines can be checked off but not created, renamed or deleted here.
+
+Tokens created before `projects:write` and `routines:write` existed do not have them; `create_project`, `update_project` and `check_routine` then answer with a missing-scope message. Create the token again (Connect to Claude asks for both) and update `ANCHORLY_TOKEN`.
 
 ---
 
