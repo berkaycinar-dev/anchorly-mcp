@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AnchorlyApiError } from "./apiClient.js";
 import {
+  BOARD_STATUSES,
   TASK_CATEGORIES,
   TASK_STATUSES,
   filterTasks,
@@ -17,6 +18,11 @@ const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const date = z.iso.date().describe("A day as YYYY-MM-DD");
 const taskId = z.uuid().describe("Task id, from list_tasks or get_today");
 const projectId = z.uuid().describe("Project id, from list_projects");
+const boardStatus = z
+  .enum(BOARD_STATUSES)
+  .describe(
+    "Project board column: todo or doing. The done column holds completed tasks; use complete_task for it",
+  );
 const dueTime = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM in 24-hour time")
@@ -257,6 +263,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
           .max(100)
           .optional()
           .describe("Checklist items, in order"),
+        boardStatus: boardStatus.optional(),
       },
       annotations: { ...WRITE, idempotentHint: false },
     },
@@ -272,6 +279,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
         ...(input.projectId && { projectId: input.projectId }),
         ...(input.description && { description: input.description }),
         ...(input.important !== undefined && { important: input.important }),
+        ...(input.boardStatus && { boardStatus: input.boardStatus }),
         ...(input.steps && {
           steps: input.steps.map((text) => ({
             id: randomUUID(),
@@ -290,7 +298,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "Update a task",
       description:
-        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. To mark a task done, use complete_task.",
+        "Change fields of a task. Only the given fields change. Use null to clear date, dueTime or projectId. boardStatus moves the task to the todo or doing column of its project board and, like moving a card in the app, opens it again if it was completed; null lets the app pick the column from the steps. To mark a task done, use complete_task.",
       inputSchema: {
         id: taskId,
         title: z.string().trim().min(1).max(500).optional(),
@@ -300,6 +308,7 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
         projectId: projectId.nullable().optional(),
         description: z.string().max(10000).optional(),
         important: z.boolean().optional(),
+        boardStatus: boardStatus.nullable().optional(),
       },
       annotations: { ...WRITE, idempotentHint: true },
     },
@@ -319,6 +328,12 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
 
       if (Object.keys(patch).length === 0) {
         return fail("Give at least one field to change.");
+      }
+
+      if (patch.boardStatus) {
+        // Same as moving a card on the board: a task in todo or doing is open.
+        patch.completed = false;
+        patch.completedAt = null;
       }
 
       const task = await api.updateTask(id, patch);

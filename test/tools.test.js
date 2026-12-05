@@ -319,6 +319,38 @@ describe("tools", () => {
       expect(sentRequests(fetch)[0].body.title).toBe("Buy milk");
     });
 
+    it("places the task in a project board column", async () => {
+      const fetch = createFetch({
+        "POST /tasks": ({ body }) => jsonResponse(201, task(body)),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("create_task", {
+        title: "Draft the plan",
+        projectId: PROJECT_ID,
+        boardStatus: "doing",
+      });
+
+      expect(sentRequests(fetch)[0].body).toMatchObject({
+        projectId: PROJECT_ID,
+        boardStatus: "doing",
+      });
+      expect(data.created.boardStatus).toBe("doing");
+    });
+
+    it("accepts only the board columns the API knows", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      const result = await call("create_task", {
+        title: "Ship it",
+        boardStatus: "done",
+      });
+
+      expect(result.isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     it("reports a missing write scope clearly", async () => {
       const { call } = await connect(
         createFetch({
@@ -372,6 +404,48 @@ describe("tools", () => {
         title: "Today, renamed",
         date: null,
       });
+    });
+
+    it("moves a task to a board column and opens it again, like the app", async () => {
+      const id = TASKS[0].id;
+      const fetch = createFetch({
+        [`PATCH /tasks/${id}`]: ({ body }) =>
+          jsonResponse(
+            200,
+            task({
+              ...TASKS[0],
+              completed: true,
+              completedAt: "2026-12-04",
+              ...body,
+            }),
+          ),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("update_task", { id, boardStatus: "todo" });
+
+      expect(sentRequests(fetch)[0].body).toEqual({
+        boardStatus: "todo",
+        completed: false,
+        completedAt: null,
+      });
+      expect(data.updated).toMatchObject({
+        boardStatus: "todo",
+        completed: false,
+      });
+    });
+
+    it("clears the board column with null and leaves completion alone", async () => {
+      const id = TASKS[0].id;
+      const fetch = createFetch({
+        [`PATCH /tasks/${id}`]: ({ body }) =>
+          jsonResponse(200, task({ ...TASKS[0], ...body })),
+      });
+      const { call } = await connect(fetch);
+
+      await call("update_task", { id, boardStatus: null });
+
+      expect(sentRequests(fetch)[0].body).toEqual({ boardStatus: null });
     });
 
     it("refuses an update without fields", async () => {

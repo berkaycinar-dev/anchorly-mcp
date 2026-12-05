@@ -13,16 +13,16 @@ Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anc
 
 ## Araçlar
 
-| Araç            | Ne yapar                                                                                              | API çağrısı                                       | Kapsam                        |
-| --------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
-| `list_tasks`    | Tarih aralığı, durum (`open`, `completed`, `all`) ve projeye göre süzülmüş görevler                   | `GET /tasks`                                      | `tasks:read`                  |
-| `get_today`     | Bugün sayfası: günün görevleri, önceki günlerden açık kalanlar, bugünkü işaretleriyle rutinler        | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
-| `get_calendar`  | En fazla 62 gün için tarihli görevler, güne göre gruplu (Anchorly takvimi görev tarihlerinden oluşur) | `GET /tasks`                                      | `tasks:read`                  |
-| `create_task`   | Başlık, tarih, saat, kategori, proje, açıklama, önem ve adımlarla görev ekler                         | `POST /tasks`                                     | `tasks:write`                 |
-| `update_task`   | Görevin bazı alanlarını değiştirir; `null` tarihi, saati ya da projeyi temizler                       | `PATCH /tasks/{id}`                               | `tasks:write`                 |
-| `complete_task` | Görevi tamamlandı olarak işaretler ya da yeniden açar                                                 | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
-| `list_projects` | Projeler ve ID'leri                                                                                   | `GET /projects`                                   | `projects:read`               |
-| `list_routines` | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                       | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
+| Araç            | Ne yapar                                                                                                                               | API çağrısı                                       | Kapsam                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| `list_tasks`    | Tarih aralığı, durum (`open`, `completed`, `all`) ve projeye göre süzülmüş görevler                                                    | `GET /tasks`                                      | `tasks:read`                  |
+| `get_today`     | Bugün sayfası: günün görevleri, önceki günlerden açık kalanlar, bugünkü işaretleriyle rutinler                                         | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
+| `get_calendar`  | En fazla 62 gün için tarihli görevler, güne göre gruplu (Anchorly takvimi görev tarihlerinden oluşur)                                  | `GET /tasks`                                      | `tasks:read`                  |
+| `create_task`   | Başlık, tarih, saat, kategori, proje, pano sütunu, açıklama, önem ve adımlarla görev ekler                                             | `POST /tasks`                                     | `tasks:write`                 |
+| `update_task`   | Görevin proje panosundaki sütunu (`boardStatus`) dahil bazı alanlarını değiştirir; `null` tarihi, saati, projeyi ya da sütunu temizler | `PATCH /tasks/{id}`                               | `tasks:write`                 |
+| `complete_task` | Görevi tamamlandı olarak işaretler ya da yeniden açar                                                                                  | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
+| `list_projects` | Projeler ve ID'leri                                                                                                                    | `GET /projects`                                   | `projects:read`               |
+| `list_routines` | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                                                        | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
 
 Token'da `projects:read` varsa görev sonuçlarına proje adları eklenir; yoksa görev araçları yine çalışır. Her girdi, istek gönderilmeden önce Zod ile doğrulanır.
 
@@ -122,6 +122,7 @@ Bkz. `.env.example`. Sunucu yalnızca ortam değişkenlerini okur; `.env` dosyas
 - **Bugün:** araca `date` verilmezse sunucunun çalıştığı makinenin yerel tarihi.
 - **Uygulamayla aynı kurallar:** yeni görevler oluşturulma zamanına göre sıralanır, `get_today` Bugün sayfasının gösterdiğini gösterir, görev tamamlanınca tamamlanma tarihi olarak görevin tarihi (tarihsiz görevlerde bugün) yazılır. Yazma istekleri `X-Client-Time` gönderir; böylece API'nin son yazan kazanır kuralı bunları uygulamadaki düzenlemelerle karşılaştırır.
 - **Anlaşılır hatalar:** geçersiz ya da iptal edilmiş token, eksik kapsam, bulunamayan görev, istek sınırı ya da ulaşılamayan API için ne yapılacağını söyleyen kısa bir mesaj döner. Token hiçbir mesajda görünmez; stdout yalnızca MCP protokolünü taşır, durum satırları stderr'e yazılır.
+- **Proje panosu:** `boardStatus` `todo` ya da `doing` olur. Panonun tamamlandı sütunu tamamlanmış görevleri gösterir; onun için `complete_task` kullanılır. Uygulamada kartı taşımak gibi, `todo` ya da `doing` vermek tamamlanmış görevi yeniden açar; `null` sütunu görevin adımlarına göre uygulamaya bırakır.
 - **Tekrarlanan görevler:** `create_task` tek seferlik görev oluşturur. Tekrarlanan görevler uygulamada kurulur.
 
 ---

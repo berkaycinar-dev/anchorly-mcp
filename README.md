@@ -13,16 +13,16 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Anchorly
 
 ## Tools
 
-| Tool            | What it does                                                                                  | API call                                          | Scope                         |
-| --------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
-| `list_tasks`    | Tasks filtered by date range, status (`open`, `completed`, `all`) and project                 | `GET /tasks`                                      | `tasks:read`                  |
-| `get_today`     | The Today page: tasks for the day, open tasks from earlier days, routines with today's checks | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
-| `get_calendar`  | Dated tasks grouped by day for up to 62 days (Anchorly's calendar is built from task dates)   | `GET /tasks`                                      | `tasks:read`                  |
-| `create_task`   | Add a task with title, date, time, category, project, description, importance and steps       | `POST /tasks`                                     | `tasks:write`                 |
-| `update_task`   | Change some fields of a task; `null` clears the date, time or project                         | `PATCH /tasks/{id}`                               | `tasks:write`                 |
-| `complete_task` | Mark a task as done, or open it again                                                         | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
-| `list_projects` | Projects with their ids                                                                       | `GET /projects`                                   | `projects:read`               |
-| `list_routines` | Daily routines and whether each is checked on a day                                           | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
+| Tool            | What it does                                                                                                                      | API call                                          | Scope                         |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| `list_tasks`    | Tasks filtered by date range, status (`open`, `completed`, `all`) and project                                                     | `GET /tasks`                                      | `tasks:read`                  |
+| `get_today`     | The Today page: tasks for the day, open tasks from earlier days, routines with today's checks                                     | `GET /tasks`, `GET /routines`, `/routines/checks` | `tasks:read`, `routines:read` |
+| `get_calendar`  | Dated tasks grouped by day for up to 62 days (Anchorly's calendar is built from task dates)                                       | `GET /tasks`                                      | `tasks:read`                  |
+| `create_task`   | Add a task with title, date, time, category, project, board column, description, importance and steps                             | `POST /tasks`                                     | `tasks:write`                 |
+| `update_task`   | Change some fields of a task, including its project board column (`boardStatus`); `null` clears the date, time, project or column | `PATCH /tasks/{id}`                               | `tasks:write`                 |
+| `complete_task` | Mark a task as done, or open it again                                                                                             | `GET /tasks`, `PATCH /tasks/{id}`                 | `tasks:read`, `tasks:write`   |
+| `list_projects` | Projects with their ids                                                                                                           | `GET /projects`                                   | `projects:read`               |
+| `list_routines` | Daily routines and whether each is checked on a day                                                                               | `GET /routines`, `GET /routines/checks`           | `routines:read`               |
 
 Project names are added to task results when the token has `projects:read`; without it, task tools still work. Every input is validated with Zod before a request is sent.
 
@@ -122,6 +122,7 @@ See `.env.example`. The server reads only the environment; it does not load a `.
 - **Today:** the local date of the machine running the server, unless a tool gets a `date`.
 - **Same rules as the app:** new tasks are ordered by creation time, `get_today` shows what the Today page shows, and completing a task records the task's date (or today for undated tasks) as its completion date. Write requests send `X-Client-Time`, so the API's last-write-wins rule compares them with edits from the app.
 - **Clear errors:** an invalid or revoked token, a missing scope, a missing task, a rate limit or an unreachable API each produce a short message that says what to do. The token never appears in messages; stdout carries only the MCP protocol and status lines go to stderr.
+- **Project board:** `boardStatus` is `todo` or `doing`. The board's done column holds completed tasks, so use `complete_task` for it. Like moving a card in the app, setting `todo` or `doing` opens a completed task again; `null` lets the app pick the column from the task's steps.
 - **Repeating tasks:** `create_task` creates one-off tasks. Repeating tasks are set up in the app.
 
 ---

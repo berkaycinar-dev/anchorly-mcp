@@ -9,6 +9,11 @@ export const TASK_CATEGORIES = [
   "Project",
 ];
 
+// Project board columns a task can be placed in. Keep in step with
+// BOARD_STATUSES in the API's src/constants/tasks.js. The board's third
+// column, done, is not a status: it holds the completed tasks.
+export const BOARD_STATUSES = ["todo", "doing"];
+
 export const TASK_STATUSES = ["open", "completed", "all"];
 
 export function toLocalDateString(date) {
