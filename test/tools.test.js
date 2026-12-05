@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   API_URL,
+  NOW,
   TOKEN,
   connect,
   createFetch,
@@ -13,6 +14,7 @@ import { createOccurrenceId } from "../src/repeat.js";
 const PROJECT_ID = "678e4529-fa35-432c-8baa-6a1298ba43f1";
 const ROUTINE_ID = "88444dfd-8be1-4578-956f-037a0b71e8b7";
 const UUID = /^[0-9a-f-]{36}$/;
+const NOW_ISO = NOW.toISOString();
 
 const TASKS = [
   task({
@@ -69,7 +71,9 @@ describe("tools", () => {
 
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "add_task_step",
+      "check_routine",
       "complete_task",
+      "create_project",
       "create_task",
       "get_calendar",
       "get_today",
@@ -77,6 +81,7 @@ describe("tools", () => {
       "list_routines",
       "list_tasks",
       "remove_task_step",
+      "update_project",
       "update_task",
       "update_task_step",
     ]);
@@ -899,11 +904,179 @@ describe("tools", () => {
     });
   });
 
-  it("list_projects returns ids and names", async () => {
-    const { call } = await connect(createFetch(readRoutes()));
+  it("list_projects returns ids, names and colors", async () => {
+    const { call } = await connect(
+      createFetch(
+        readRoutes({
+          "GET /projects": [...PROJECTS, { id: ROUTINE_ID, name: "Plain" }],
+        }),
+      ),
+    );
 
     expect((await call("list_projects")).data).toEqual({
-      projects: [{ id: PROJECT_ID, name: "Portfolio" }],
+      projects: [
+        { id: PROJECT_ID, name: "Portfolio", color: "work" },
+        { id: ROUTINE_ID, name: "Plain" },
+      ],
+    });
+  });
+
+  describe("create_project", () => {
+    it("posts a project with a client id, the name and the color", async () => {
+      const fetch = createFetch({
+        "POST /projects": ({ body }) => jsonResponse(201, body),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("create_project", {
+        name: "  Garden ",
+        color: "indigo",
+      });
+
+      const [request] = sentRequests(fetch);
+
+      expect(request.body).toEqual({
+        id: expect.stringMatching(UUID),
+        name: "Garden",
+        color: "indigo",
+      });
+      expect(request.headers["X-Client-Time"]).toBe(NOW_ISO);
+      expect(data.created).toEqual(request.body);
+    });
+
+    it("leaves the color out when none is given and refuses unknown colors", async () => {
+      const fetch = createFetch({
+        "POST /projects": ({ body }) => jsonResponse(201, body),
+      });
+      const { call } = await connect(fetch);
+
+      await call("create_project", { name: "Garden" });
+      const wrong = await call("create_project", {
+        name: "Garden",
+        color: "blue",
+      });
+
+      expect(sentRequests(fetch)[0].body).not.toHaveProperty("color");
+      expect(wrong.isError).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports a missing projects:write scope clearly", async () => {
+      const { call } = await connect(
+        createFetch({
+          "POST /projects": () =>
+            jsonResponse(403, {
+              error: {
+                code: "INSUFFICIENT_SCOPE",
+                message:
+                  "This personal access token does not have the projects:write scope",
+              },
+            }),
+        }),
+      );
+
+      const result = await call("create_project", { name: "Nope" });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("projects:write");
+      expect(result.text).toContain("Settings > Access tokens");
+    });
+  });
+
+  describe("update_project", () => {
+    it("patches only the given fields", async () => {
+      const fetch = createFetch({
+        [`PATCH /projects/${PROJECT_ID}`]: ({ body }) =>
+          jsonResponse(200, { ...PROJECTS[0], ...body }),
+      });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("update_project", {
+        id: PROJECT_ID,
+        name: "Site",
+      });
+
+      expect(sentRequests(fetch)[0]).toMatchObject({
+        method: "PATCH",
+        path: `/projects/${PROJECT_ID}`,
+        body: { name: "Site" },
+      });
+      expect(data.updated).toEqual({
+        id: PROJECT_ID,
+        name: "Site",
+        color: "work",
+      });
+    });
+
+    it("refuses an update without fields", async () => {
+      const fetch = createFetch({});
+      const { call } = await connect(fetch);
+
+      const result = await call("update_project", { id: PROJECT_ID });
+
+      expect(result.isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("check_routine", () => {
+    const checkPath = (day) => `/routines/${ROUTINE_ID}/checks/${day}`;
+    const answer = ({ url, body }) =>
+      jsonResponse(200, {
+        routineId: ROUTINE_ID,
+        date: new URL(url).pathname.split("/").pop(),
+        checked: body.checked,
+      });
+
+    it("checks a routine for today by default", async () => {
+      const fetch = createFetch({ [`PUT ${checkPath("2026-12-04")}`]: answer });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("check_routine", { id: ROUTINE_ID });
+
+      const [request] = sentRequests(fetch);
+
+      expect(request).toMatchObject({
+        method: "PUT",
+        path: checkPath("2026-12-04"),
+        body: { checked: true },
+      });
+      expect(request.headers["X-Client-Time"]).toBe(NOW_ISO);
+      expect(data.updated).toEqual({
+        routineId: ROUTINE_ID,
+        date: "2026-12-04",
+        checked: true,
+      });
+    });
+
+    it("removes the check mark on another day", async () => {
+      const fetch = createFetch({ [`PUT ${checkPath("2026-12-03")}`]: answer });
+      const { call } = await connect(fetch);
+
+      const { data } = await call("check_routine", {
+        id: ROUTINE_ID,
+        date: "2026-12-03",
+        checked: false,
+      });
+
+      expect(sentRequests(fetch)[0].body).toEqual({ checked: false });
+      expect(data.updated.checked).toBe(false);
+    });
+
+    it("says so when the routine does not exist", async () => {
+      const { call } = await connect(
+        createFetch({
+          [`PUT ${checkPath("2026-12-04")}`]: () =>
+            jsonResponse(404, {
+              error: { code: "NOT_FOUND", message: "Routine not found" },
+            }),
+        }),
+      );
+
+      const result = await call("check_routine", { id: ROUTINE_ID });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toBe("Routine not found");
     });
   });
 

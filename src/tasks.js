@@ -16,6 +16,21 @@ export const BOARD_STATUSES = ["todo", "doing"];
 
 export const TASK_STATUSES = ["open", "completed", "all"];
 
+// Project color keys. Keep in step with PROJECT_COLORS in the API's
+// src/constants/projects.js.
+export const PROJECT_COLORS = [
+  "work",
+  "growth",
+  "health",
+  "personal",
+  "project",
+  "other",
+  "red",
+  "pink",
+  "yellow",
+  "indigo",
+];
+
 export function toLocalDateString(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");

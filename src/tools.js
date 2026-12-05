@@ -4,6 +4,7 @@ import { AnchorlyApiError } from "./apiClient.js";
 import { REPEAT_RULES, generateOccurrences } from "./repeat.js";
 import {
   BOARD_STATUSES,
+  PROJECT_COLORS,
   TASK_CATEGORIES,
   TASK_STATUSES,
   collapseSeries,
@@ -31,6 +32,13 @@ const repeat = z
   .describe(
     "daily or weekly makes the task repeat from its date (copies are created up to 120 days ahead, as in the app); none stops repeating",
   );
+const routineId = z
+  .uuid()
+  .describe("Routine id, from list_routines or get_today");
+const projectName = z.string().trim().min(1).max(100);
+const projectColor = z
+  .enum(PROJECT_COLORS)
+  .describe("Color key from the app's project color picker");
 const stepId = z.uuid().describe("Step id, from the task's steps");
 const stepText = z.string().trim().min(1).max(500);
 const dueTime = z
@@ -74,6 +82,14 @@ function withErrors(handler) {
 
 function addedStep(text) {
   return { id: randomUUID(), text, done: false };
+}
+
+function summarizeProject(project) {
+  return {
+    id: project.id,
+    name: project.name,
+    ...(project.color && { color: project.color }),
+  };
 }
 
 function daysBetween(from, to) {
@@ -631,19 +647,64 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     {
       title: "List projects",
       description:
-        "List the user's projects with their ids, to filter or assign tasks.",
+        "List the user's projects with their ids and colors, to filter or assign tasks.",
       inputSchema: {},
       annotations: READ_ONLY,
     },
     withErrors(async () => {
       const projects = await api.listProjects();
 
-      return reply({
-        projects: projects.map((project) => ({
-          id: project.id,
-          name: project.name,
-        })),
+      return reply({ projects: projects.map(summarizeProject) });
+    }),
+  );
+
+  server.registerTool(
+    "create_project",
+    {
+      title: "Create a project",
+      description:
+        "Add a project to Anchorly, optionally with a color. Returns its id, to assign tasks with create_task or update_task.",
+      inputSchema: {
+        name: projectName,
+        color: projectColor.optional(),
+      },
+      annotations: { ...WRITE, idempotentHint: false },
+    },
+    withErrors(async ({ name, color }) => {
+      const project = await api.createProject({
+        id: randomUUID(),
+        name,
+        ...(color && { color }),
       });
+
+      return reply({ created: summarizeProject(project) });
+    }),
+  );
+
+  server.registerTool(
+    "update_project",
+    {
+      title: "Update a project",
+      description:
+        "Rename a project or change its color. Only the given fields change.",
+      inputSchema: {
+        id: projectId,
+        name: projectName.optional(),
+        color: projectColor.optional(),
+      },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    withErrors(async ({ id, name, color }) => {
+      if (name === undefined && color === undefined) {
+        return fail("Give a name, a color or both.");
+      }
+
+      const project = await api.updateProject(id, {
+        ...(name !== undefined && { name }),
+        ...(color !== undefined && { color }),
+      });
+
+      return reply({ updated: summarizeProject(project) });
     }),
   );
 
@@ -660,6 +721,27 @@ export function registerTools(server, api, { now = () => new Date() } = {}) {
     },
     withErrors(async ({ date: day = today() }) =>
       reply({ date: day, routines: await routinesOn(day) }),
+    ),
+  );
+
+  server.registerTool(
+    "check_routine",
+    {
+      title: "Check a daily routine",
+      description:
+        "Mark a daily routine as done for a day (today by default), or remove the check mark with checked: false.",
+      inputSchema: {
+        id: routineId,
+        date: date.optional().describe("Day to check; defaults to today"),
+        checked: z
+          .boolean()
+          .default(true)
+          .describe("false removes the check mark"),
+      },
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    withErrors(async ({ id, date: day = today(), checked }) =>
+      reply({ updated: await api.setRoutineCheck(id, day, checked) }),
     ),
   );
 }

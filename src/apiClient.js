@@ -159,7 +159,16 @@ export function createApiClient({
     bulkTasks: (operations) =>
       request("POST", "/tasks/bulk", { body: { operations } }),
     listProjects: () => request("GET", "/projects"),
+    createProject: (project) => request("POST", "/projects", { body: project }),
+    updateProject: (id, patch) =>
+      request("PATCH", `/projects/${encodeURIComponent(id)}`, { body: patch }),
     listRoutines: () => request("GET", "/routines"),
     listRoutineChecks: () => request("GET", "/routines/checks"),
+    setRoutineCheck: (id, day, checked) =>
+      request(
+        "PUT",
+        `/routines/${encodeURIComponent(id)}/checks/${encodeURIComponent(day)}`,
+        { body: { checked } },
+      ),
   };
 }

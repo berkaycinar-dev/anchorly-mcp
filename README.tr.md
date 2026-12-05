@@ -24,12 +24,17 @@ Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anc
 | `add_task_step`    | Göreve sona ya da bir sıraya kontrol listesi adımı ekler                                                                                                                | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
 | `update_task_step` | Adımı işaretler, işaretini kaldırır ya da yeniden adlandırır; ID'si değişmez                                                                                            | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
 | `remove_task_step` | Görevden tek bir adımı kaldırır                                                                                                                                         | `GET /tasks`, `PATCH /tasks/{id}`                     | `tasks:read`, `tasks:write`   |
-| `list_projects`    | Projeler ve ID'leri                                                                                                                                                     | `GET /projects`                                       | `projects:read`               |
+| `list_projects`    | Projeler, ID'leri ve renkleri                                                                                                                                           | `GET /projects`                                       | `projects:read`               |
+| `create_project`   | Ad ve isteğe bağlı renkle proje ekler                                                                                                                                   | `POST /projects`                                      | `projects:write`              |
+| `update_project`   | Projeyi yeniden adlandırır ya da rengini değiştirir                                                                                                                     | `PATCH /projects/{id}`                                | `projects:write`              |
 | `list_routines`    | Günlük rutinler ve her birinin bir günde işaretli olup olmadığı                                                                                                         | `GET /routines`, `GET /routines/checks`               | `routines:read`               |
+| `check_routine`    | Günlük rutini bir gün için (varsayılan bugün) işaretler ya da işaretini kaldırır                                                                                        | `PUT /routines/{id}/checks/{date}`                    | `routines:write`              |
 
 Token'da `projects:read` varsa görev sonuçlarına proje adları eklenir; yoksa görev araçları yine çalışır. Her girdi, istek gönderilmeden önce Zod ile doğrulanır.
 
-**Görev, proje ya da rutin silen bir araç yoktur.** Silme uygulamada kalır; böylece model yanlışlıkla veri silemez. Tek istisna, yalnızca bir kontrol listesi adımını kaldıran `remove_task_step`'tir. Rutinler salt okunurdur: kişisel erişim token'ının rutin işaretleme kapsamı yoktur.
+**Görev, proje ya da rutin silen bir araç yoktur.** Silme uygulamada kalır; böylece model yanlışlıkla veri silemez. Tek istisna, yalnızca bir kontrol listesi adımını kaldıran `remove_task_step`'tir. Rutinler işaretlenebilir ama buradan eklenemez, yeniden adlandırılamaz ya da silinemez.
+
+`projects:write` ve `routines:write` eklenmeden önce oluşturulan token'larda bu kapsamlar yoktur; `create_project`, `update_project` ve `check_routine` bu durumda eksik kapsam mesajı döner. Token yeniden oluşturulur (Claude'a bağla ikisini de ister) ve `ANCHORLY_TOKEN` güncellenir.
 
 ---
 
