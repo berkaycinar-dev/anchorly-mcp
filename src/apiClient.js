@@ -13,16 +13,20 @@ export class AnchorlyApiError extends Error {
   }
 }
 
-function describeFailure(status, body) {
+function describeFailure(status, body, { remote }) {
   const code = body?.error?.code ?? null;
   const serverMessage = body?.error?.message;
 
   if (status === 401) {
-    return "Anchorly rejected the token: it is invalid, expired or revoked. Create a new one in Anchorly under Settings > Access tokens and update ANCHORLY_TOKEN.";
+    return remote
+      ? "Anchorly rejected the connection: it was disconnected or has expired. Reconnect Anchorly in Claude's connector settings."
+      : "Anchorly rejected the token: it is invalid, expired or revoked. Create a new one in Anchorly under Settings > Access tokens and update ANCHORLY_TOKEN.";
   }
 
   if (code === "INSUFFICIENT_SCOPE") {
-    return `${serverMessage}. Create a token with this scope in Anchorly under Settings > Access tokens.`;
+    return remote
+      ? `${serverMessage}. Reconnect Anchorly in Claude and approve this permission.`
+      : `${serverMessage}. Create a token with this scope in Anchorly under Settings > Access tokens.`;
   }
 
   if (code === "SESSION_REQUIRED") {
@@ -71,6 +75,9 @@ export function createApiClient({
   retryDelayMs = 2000,
   fetch: fetchImpl = globalThis.fetch,
   now = () => new Date(),
+  // true when the token came from an OAuth sign-in (Anchorly's remote MCP
+  // endpoint) rather than ANCHORLY_TOKEN; only changes the error messages.
+  remote = false,
 }) {
   const baseUrl = apiUrl.replace(/\/+$/, "");
 
@@ -142,10 +149,13 @@ export function createApiClient({
     const data = await readJson(response);
 
     if (!response.ok) {
-      throw new AnchorlyApiError(describeFailure(response.status, data), {
-        status: response.status,
-        code: data?.error?.code ?? null,
-      });
+      throw new AnchorlyApiError(
+        describeFailure(response.status, data, { remote }),
+        {
+          status: response.status,
+          code: data?.error?.code ?? null,
+        },
+      );
     }
 
     return data;

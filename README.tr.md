@@ -7,7 +7,7 @@
 ![MCP](https://img.shields.io/badge/MCP-stdio-000000)
 ![Vitest](https://img.shields.io/badge/Tested%20with-Vitest-6E9F18?logo=vitest&logoColor=white)
 
-Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anchorly) için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude Code'un ya da başka bir MCP istemcisinin bir Anchorly hesabındaki görevleri ve adımlarını okumasını, eklemesini, düzenlemesini ve tamamlamasını; projeleri, günlük rutinleri ve takvimi okumasını sağlar. [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) ile kişisel erişim token'ı üzerinden konuşur ve yerelde stdio üzerinden çalışır.
+Görev ve alışkanlık panosu [Anchorly](https://github.com/berkaycinar-dev/Anchorly) için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude Code'un ya da başka bir MCP istemcisinin bir Anchorly hesabındaki görevleri ve adımlarını okumasını, eklemesini, düzenlemesini ve tamamlamasını; projeleri, günlük rutinleri ve takvimi okumasını sağlar. [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) ile kişisel erişim token'ı üzerinden konuşur ve yerelde stdio üzerinden çalışır; araçları [Claude web, masaüstü ve mobil](#uzak-claude-web-masaüstü-ve-mobil) için Anchorly API tarafından `/mcp` adresinde OAuth ile de sunulur.
 
 ---
 
@@ -122,6 +122,33 @@ Token, istemcinin MCP yapılandırmasında saklanır. Bu dosya parola gibi korun
 
 Bkz. `.env.example`. Sunucu yalnızca ortam değişkenlerini okur; `.env` dosyası yüklemez.
 
+## Uzak: Claude web, masaüstü ve mobil
+
+Claude uygulamaları MCP sunucularına stdio ile değil internet üzerinden bağlanır. Onlar için [Anchorly API](https://github.com/berkaycinar-dev/anchorly-api) aynı araçları `/mcp` adresinde Streamable HTTP ile sunar ve Claude'u OAuth ile giriş yaptırır; hiçbir yere token yapıştırılmaz.
+
+1. Claude'da **Ayarlar > Bağlayıcılar**'ı aç, **Özel bağlayıcı ekle**'yi seç ve `https://anchorly-api-sssx.onrender.com/mcp` adresini gir (Anchorly bunu **Ayarlar > Erişim token'ları**'nda gösterir).
+2. Claude, Anchorly'nin onay sayfasını açar. Gerekirse giriş yap, istenen izinlere bak ve **İzin ver**'i seç.
+3. Bağlayıcı aynı hesaba giriş yapmış tüm Claude uygulamalarında, mobilde de çalışır. Bağlantıyı Anchorly'de **Ayarlar > Erişim token'ları > Bağlı uygulamalar**'dan kesebilir ya da Claude'dan kaldırabilirsin.
+
+Araçların tek kaynağı bu pakettir. stdio sunucusunun yanında API'nin bağladığı parçaları da dışa aktarır:
+
+```js
+import {
+  createApiClient,
+  createServer,
+  createStatelessMcpHandler,
+} from "anchorly-mcp";
+
+const handle = createStatelessMcpHandler({
+  // Her istekte, sunucu çağıranın token'ını denetledikten sonra çağrılır.
+  getApi: (request) =>
+    createApiClient({ apiUrl, token: request.mcpAuth.token, remote: true }),
+});
+// POST /mcp -> handle(request, response, parsedBody); GET ve DELETE 405 döner.
+```
+
+İşleyici durumsuzdur (oturum ya da SSE akışı yok) ve kimlik doğrulamaz; kimliği doğrulanmamış isteklere önce sunucu `401` dönmelidir. `remote: true` yalnızca hata mesajlarını "Claude'da yeniden bağla" olarak değiştirir.
+
 ---
 
 ## Davranış
@@ -151,6 +178,8 @@ Testler gerçek bir MCP istemcisini sunucuya bellekte bağlar ve her aracın gö
 ```text
 src/
 ├── index.js      giriş noktası: ortamı okur, stdio taşımasını başlatır
+├── library.js    Anchorly API'nin kullandığı paket dışa aktarımları (uzak /mcp)
+├── http.js       durumsuz Streamable HTTP işleyicisi
 ├── server.js     MCP sunucusunu oluşturur
 ├── tools.js      araç tanımları ve girdi şemaları
 ├── apiClient.js  HTTP istemcisi: token, zaman aşımı, tek yeniden deneme, okunur hatalar

@@ -91,6 +91,33 @@ describe("createApiClient", () => {
     expect(error.message).toContain("invalid, expired or revoked");
   });
 
+  it("tells remote users to reconnect instead of editing ANCHORLY_TOKEN", async () => {
+    const fetch = vi.fn(async () =>
+      jsonResponse(401, {
+        error: {
+          code: "UNAUTHORIZED",
+          message: "A valid access token is required",
+        },
+      }),
+    );
+    const scopeFetch = vi.fn(async () =>
+      jsonResponse(403, {
+        error: {
+          code: "INSUFFICIENT_SCOPE",
+          message:
+            "This personal access token does not have the tasks:write scope",
+        },
+      }),
+    );
+
+    await expect(client(fetch, { remote: true }).listTasks()).rejects.toThrow(
+      /Reconnect Anchorly in Claude's connector settings/,
+    );
+    await expect(
+      client(scopeFetch, { remote: true }).createTask({}),
+    ).rejects.toThrow(/Reconnect Anchorly in Claude and approve/);
+  });
+
   it("lists validation details", async () => {
     const fetch = vi.fn().mockResolvedValue(
       jsonResponse(400, {
